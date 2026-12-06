@@ -216,7 +216,7 @@ function questionView(t) {
 }
 
 /* ---------- Grade level for the coding task ---------- */
-const GRADES = [[1, 'K–2', 'Very guided: your coach does the thinking with you.'], [2, 'Grades 3–5', 'Guided: your coach tells you each step.'], [3, 'Grades 6–8', 'Harder: an extra layer, and the coach only nudges you.'], [4, 'Grades 9–12', 'Hardest: several layers and no coach. Hints only.']];
+const GRADES = [[1, 'K–2', 'Very guided: your coach does the thinking with you.'], [2, 'Grades 3–5', 'Guided: your coach tells you each step.'], [3, 'Grades 6–9', 'Harder: an extra layer. The coach lists the steps but you build them.'], [4, 'Grades 10–12', 'Hardest: two extra layers. The coach only gives the next step.']];
 const gradeLabel = (n) => (GRADES.find((g) => g[0] === n) || [0, ''])[1];
 const regrade = new Set();
 async function setGrade(n, t) {
@@ -289,7 +289,7 @@ function decoderView(t) {
     coach.replaceChildren(h('p', { class: 'cap' }, '▸ Your coach'),
       h('p', { class: 'cnow' }, c.done ? '✔ ' + c.msg : `Step ${cur} of ${c.total}: ${c.msg}`),
       c.fix && help === 'full' ? h('button', { class: 'btn alt', type: 'button', onclick: c.fix }, 'Do this step for me') : null,
-      help !== 'full' ? null : h('ol', { class: 'csteps' }, c.S.filter(isBlk).map((x) => { const n = k++, st = n < c.doneN ? 'done' : n === c.doneN && !c.done ? 'now' : 'next'; return h('li', { class: st }, h('span', {}, st === 'done' ? '✔' : st === 'now' ? '▶' : '○'), says(x)); })));
+      help === 'short' ? null : h('ol', { class: 'csteps' }, c.S.filter(isBlk).map((x) => { const n = k++, st = n < c.doneN ? 'done' : n === c.doneN && !c.done ? 'now' : 'next'; return h('li', { class: st }, h('span', {}, st === 'done' ? '✔' : st === 'now' ? '▶' : '○'), says(x)); })));
   }
   const out = () => O.run(prog, t.cipher);
   function refreshOut() { outEl.textContent = out() || '(empty: your program has not added anything to the output yet)'; send.disabled = !prog.length; drawCoach(); }
