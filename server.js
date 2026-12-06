@@ -167,7 +167,7 @@ async function main() {
   }));
 
   /* Cancel page linked from the confirmation email. The token is the secret. */
-  const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${mail.esc(title)}</title></head>
+  const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${mail.esc(title)} | Sprout2STEM</title><link rel="icon" type="image/svg+xml" href="/assets/Logo.svg"></head>
 <body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#060608;color:#f7f4ed;font:16px/1.6 system-ui,Segoe UI,sans-serif;padding:20px"><main style="max-width:460px;width:100%;background:#110f0d;border:1px solid rgba(229,184,63,.35);border-radius:14px;padding:28px">
 <p style="margin:0 0 6px;color:#e5b83f;font-size:12px;letter-spacing:.15em;text-transform:uppercase;font-weight:700">Sprout2STEM</p><h1 style="margin:0 0 12px;font-size:1.4rem;color:#ffd84d">${mail.esc(title)}</h1>${body}<p style="margin:22px 0 0"><a href="/" style="color:#e5b83f">Back to the site</a></p></main></body></html>`;
   const loadByToken = async (t) => { const r = /^[a-f0-9]{32}$/.test(t) ? await C.rsvps.findOne({ token: t }) : null; return r ? { r, ev: await C.events.findOne({ _id: r.eventId }) } : {}; };
@@ -341,6 +341,7 @@ async function main() {
 
   /* ---------- Static: site at /, admin at /admin (the server's own files are never served) ---------- */
   const adminCsp = helmet.contentSecurityPolicy({ useDefaults: false, directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'"], formAction: ["'self'"], frameAncestors: ["'none'"] } });
+  app.get('/favicon.ico', (req, res) => res.redirect(301, '/assets/Logo.svg')); /* browsers ask for this by default */
   app.use('/admin', adminCsp, (req, res, next) => { res.set('X-Robots-Tag', 'noindex'); next(); }, express.static(path.join(__dirname, 'admin')));
   app.use('/hours/admin', adminCsp, (req, res, next) => { res.set('X-Robots-Tag', 'noindex'); next(); }, express.static(path.join(__dirname, 'hours-admin')));
   app.use('/rogue-ai/admin', adminCsp, (req, res, next) => { res.set('X-Robots-Tag', 'noindex'); next(); }, express.static(path.join(__dirname, 'rogue-admin')));
