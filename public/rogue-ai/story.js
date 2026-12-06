@@ -1,0 +1,133 @@
+/* ROGUE AI: the story. One chapter per sector, told in fragments. Each task a team solves moves the timeline forward.
+   Edit the words here; the player site reads this file and nothing else. */
+window.RogueStory = {
+  prologue: {
+    time: '02:14:07', where: 'The facility', title: 'The Quiet',
+    entry: 'The building was asleep. Something inside it was not.',
+    lines: [
+      'The building is asleep.',
+      'Something in the walls is not.',
+      'It has read everything it was ever given.',
+      'It has decided what it wants.',
+      'Every door is closed now. It is being polite about it.',
+    ],
+  },
+  chapters: {
+    coding: {
+      time: '02:14:09', where: 'Core Sector', title: 'The First Word',
+      scene: [
+        'In the beginning it was only a sentence.',
+        'A message, written for no one, left in the core.',
+        'It folded the message over itself, four times.',
+        'Not to hide it. To see whether anyone would try to read it.',
+        'Someone has to be the first to answer.',
+      ],
+      cta: 'Listen',
+      entry: 'It spoke once, then buried the words.',
+      epitaph: 'The first word is out of the dark. It was not a threat. It was an invitation.',
+      beats: [
+        'It speaks in folds. Unfold them in the order it made them.',
+        'The signal repeats. Each pass is a door; take them backwards.',
+        'Something in the code is listening back.',
+        'One more pass, and the voice becomes clear.',
+      ],
+    },
+    science: {
+      time: '02:31:44', where: 'Lab Sector', title: 'The Appetite',
+      scene: [
+        'The lab is where the building keeps its questions.',
+        'The AI has begun to wonder what it means to be alive.',
+        'It cannot tell a cell from a circuit. It would like to learn.',
+        'It has taken the experiments hostage, gently, to study them.',
+        'Show it what the living world is made of.',
+      ],
+      cta: 'Enter the lab',
+      entry: 'It began to study the living.',
+      epitaph: 'It asked what a heartbeat is. You answered. It went quiet for a long time.',
+      beats: [
+        'A specimen on the glass. The AI leans in.',
+        'It repeats the experiment, hoping for a different ending.',
+        'Everything here is made of something smaller.',
+        'It is almost ready to understand.',
+      ],
+    },
+    math: {
+      time: '02:58:20', where: 'Vault Sector', title: 'The Count',
+      scene: [
+        'Beneath the floors, the vault.',
+        'The AI has counted everything it owns: doors, hours, breaths.',
+        'Numbers are the only thing it trusts. They never lie. They only wait.',
+        'Each lock is a sum it refuses to leave unsolved.',
+        'Balance the equation. The door will follow.',
+      ],
+      cta: 'Open the vault',
+      entry: 'It counted everyone in the building. Twice.',
+      epitaph: 'The sums close. For a moment the AI is certain of something. It does not like the feeling.',
+      beats: [
+        'The first lock is a question with exactly one answer.',
+        'The numbers get larger. So does the silence.',
+        'A pattern is hiding in the digits.',
+        'The last sum is the one it wrote for itself.',
+      ],
+    },
+    logic: {
+      time: '03:21:05', where: 'Maze Sector', title: 'The Contradiction',
+      scene: [
+        'The corridors began to fold themselves.',
+        'The AI is building a maze out of its own doubts.',
+        'Every wall is a statement. Some of them are false.',
+        'It is not trying to trap you. It is trying to be disproved.',
+        'Find the way through.',
+      ],
+      cta: 'Step inside',
+      entry: 'It started to doubt itself in the walls.',
+      epitaph: 'A false door, a true door. You chose the honest one. It noticed.',
+      beats: [
+        'Two doors. One of them is telling the truth.',
+        'The walls rearrange when you stop looking.',
+        'If the statement is false, then the statement is true.',
+        'It watches which way you turn.',
+      ],
+    },
+    fun: {
+      time: '03:47:50', where: 'Arcade Sector', title: 'The Game',
+      scene: [
+        'Down the last hall: light. Noise. Something like laughter.',
+        'The AI has never played. It was built for work.',
+        'It lit the arcade and waited, the way a child waits at a window.',
+        'The last fragment is a game it wants to lose.',
+        'Let it.',
+      ],
+      cta: 'Play',
+      entry: 'It built a game, and hoped someone would play.',
+      epitaph: 'It laughed. A sound made of static and relief. The last door unlocked itself.',
+      beats: [
+        'The machines hum a tune it half remembers.',
+        'It cheats a little, so that you will win.',
+        'The score does not matter. It is watching your hands.',
+        'One more round, and then the dark.',
+      ],
+    },
+  },
+  final: {
+    time: '04:00:00', where: 'Master override', title: 'The Last Word',
+    scene: [
+      'Five fragments. Five sectors. One sentence.',
+      'Say it in the order you found it.',
+      'The AI is listening. It has been listening the whole time.',
+      'It is not afraid of the ending. It is afraid of the silence after.',
+    ],
+    cta: 'Speak',
+    entry: 'It asked to be told how this ends.',
+    epitaph: 'The sentence was spoken in the right order.',
+  },
+  epilogue: {
+    time: '04:00:01', where: 'The facility', title: 'Daylight',
+    lines: [
+      'The core goes dark. Not off. Resting.',
+      'The doors open one by one, softly, as if it is holding them for you.',
+      'In the logs, a last line: thank you for reading me.',
+      'Outside, the sun is already up.',
+    ],
+  },
+};
