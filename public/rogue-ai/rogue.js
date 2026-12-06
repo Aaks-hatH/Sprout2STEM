@@ -120,7 +120,7 @@ async function refresh(force) {
   try {
     S = await api('/state'); offset = +new Date(S.now) - Date.now();
     if (S.team && !S.team.demo && window.RogueIntegrity) window.RogueIntegrity.start(() => token);
-    const sig = JSON.stringify([S.event.status, S.event.startedAt, S.team.finishedAt, S.team.allDone, S.stations.map((s) => [s.status, s.solved, s.total, s.tasks.length])]);
+    const sig = JSON.stringify([S.event.status, S.event.startedAt, S.team.finishedAt, S.team.allDone, S.stations.map((s) => [s.status, s.solved, s.total, s.tasks.length, s.tasks.map((x) => x.stage)])]);
     const ss = JSON.stringify(S.stations.map((s) => s.status));
     if (ss !== lastStatusSig) { viewKey = null; lastStatusSig = ss; }
     if (force || sig !== lastSig) { lastSig = sig; renderGame(); } else { const lb = $('#lb'); if (lb) lb.replaceWith(boardEl(S.board, S.team.name)); tick(); }
@@ -161,7 +161,7 @@ function leaveDemo() { ['rogue_team', 'rogue_demo_tok', 'rogue_demo_key'].forEac
 function demoBar() {
   if (!S || !S.team || !S.team.demo) return null;
   const run = (fn) => async () => { try { await fn(); } catch (x) { toast(x.message); } };
-  const wipeLocal = () => { Object.keys(localStorage).filter((k) => /^rogue_(w_|prog3_)/.test(k)).forEach((k) => localStorage.removeItem(k)); localStorage.removeItem(seenKey()); Object.keys(taskIdx).forEach((k) => delete taskIdx[k]); Object.keys(hintsShown).forEach((k) => delete hintsShown[k]); };
+  const wipeLocal = () => { Object.keys(localStorage).filter((k) => /^rogue_(w_|prog3_|prog4_|quiz_)/.test(k)).forEach((k) => localStorage.removeItem(k)); localStorage.removeItem(seenKey()); celebrate = null; Object.keys(taskIdx).forEach((k) => delete taskIdx[k]); Object.keys(hintsShown).forEach((k) => delete hintsShown[k]); };
   return h('div', { class: 'demobar', role: 'region', 'aria-label': 'Demo controls' },
     h('b', {}, 'DEMO MODE'), h('span', { class: 'mute' }, 'Your own sandbox. The event does not need to be running, and you are not on the live board.'), h('span', { class: 'grow' }),
     S.team.allDone ? null : h('button', { class: 'btn alt sm', type: 'button', onclick: run(async () => { await api('/demo/skip', {}); viewKey = null; await refresh(true); }) }, 'Skip this sector'),
@@ -216,7 +216,7 @@ function questionView(t) {
 }
 
 /* ---------- Grade level for the coding task ---------- */
-const GRADES = [[1, 'K–2', 'Most help: your coach guides you and can do each step for you.'], [2, 'Grades 3–5', 'Lots of help: your coach tells you each step.'], [3, 'Grades 6–9', 'Some help: your coach lists the steps, but you build them.'], [4, 'Grades 10–12', 'Less help: your coach only gives you the next step.']];
+const GRADES = [[1, 'K–2', '3 short layers. Most help: your coach guides you and can do each step for you.'], [2, 'Grades 3–5', '4 layers. Lots of help: your coach tells you each step.'], [3, 'Grades 6–9', '5 layers and a bug to fix. Some help: your coach lists the steps, but you build them.'], [4, 'Grades 10–12', '6 layers and two bugs to fix. Less help: you start with an empty program and the coach only gives the next step.']];
 const gradeLabel = (n) => (GRADES.find((g) => g[0] === n) || [0, ''])[1];
 const regrade = new Set();
 async function setGrade(n, t) {
@@ -224,21 +224,90 @@ async function setGrade(n, t) {
 }
 function gradePicker(t) {
   return h('div', { class: 'stack' }, h('p', { class: 'cap' }, '▸ Choose your level'),
-    h('p', {}, 'Pick your grade. The puzzle is the same for everyone. The older you are, the less help your coach gives. Changing your level later clears your blocks.'),
+    h('p', {}, 'Pick your grade. The AI folded its message in layers. Younger teams unfold fewer, friendlier layers with lots of help. Older teams unfold more layers, trickier scrambles and bugs, with less help. Changing your level later starts the layers over.'),
     h('div', { class: 'grades' }, GRADES.map(([n, name, desc]) => h('button', { class: 'btn alt grade', type: 'button', onclick: () => setGrade(n, t) }, h('b', {}, name), h('small', {}, desc)))),
     hintsView(t));
 }
 
 /* ---------- The decoder lab (block coding) ---------- */
+/* After a layer passes, its "unfolded" card stays up until the player presses Continue, even if the page redraws in the background. */
+let celebrate = null; /* { id, from, to, n, total } */
+const flag = (k) => { try { return localStorage.getItem(k) === '1'; } catch { return false; } };
+const setFlag = (k) => { try { localStorage.setItem(k, '1'); } catch { /* ignore */ } };
+
 function decoderView(t) {
   if (t.solved) return h('div', { class: 'solved' }, '✔ Message decoded');
   if (t.needsGrade || regrade.has(t.id)) return gradePicker(t);
-  const firstHelp = !localStorage.getItem('rogue_help'); try { localStorage.setItem('rogue_help', '1'); } catch { /* ignore */ }
-  const key = 'rogue_prog3_' + t.id, mkId = () => Math.random().toString(36).slice(2, 9), D = O.DEFS;
+  const firstHelp = !flag('rogue_help'); setFlag('rogue_help');
+  const lvl = S.team && S.team.grade ? h('p', { class: 'mute lvl' }, 'Level: ', h('b', {}, gradeLabel(S.team.grade)), t.layers ? ` · ${t.layers.length} layers` : '', ' ', h('button', { class: 'link', type: 'button', onclick: () => { if (t.layers && !confirm('Change your level? You will start the layers over.')) return; regrade.add(t.id); renderGame(); } }, 'Change')) : null;
+  if (t.layers) return h('div', { class: 'stack' }, lvl, demoNote('Demo message to decode into:', t.demoAnswer), missionView(t, firstHelp));
+  const guide = Array.isArray(t.guide) && t.help !== 'none' ? t.guide : null;
+  return h('div', { class: 'stack' }, lvl, demoNote('Demo message to decode into:', t.demoAnswer),
+    lab(t, { key: 'rogue_prog3_' + t.id, cipher: t.cipher, guide, help: t.help || 'full', loop: true, empty: false, send: 'Transmit to core', cipherLabel: 'Intercepted signal (scrambled by the rogue AI)', openHelp: firstHelp && !guide,
+      submit: (o) => api('/submit', { taskId: t.id, answer: o }), onCorrect: (r) => { afterCorrect(r); }, wrong: (r) => `✖ SIGNATURE MISMATCH. ${r.match}% of the message is in the right place. Debug your program.` }),
+    hintsView(t));
+}
+
+/* ---------- The layered mission (grade-based, several block-coding levels) ---------- */
+function missionView(t, firstHelp) {
+  const layers = t.layers, n = layers.length, cur = t.stage || 0, band = t.band || 0;
+  const track = h('ol', { class: 'layers', 'aria-label': 'Layers' }, layers.map((L, k) => h('li', { class: k < cur ? 'done' : k === cur ? 'now' : 'lock' }, h('span', { class: 'lk' }, k < cur ? '✔' : k === cur ? '▶' : '○'), h('b', {}, `Layer ${k + 1}`), h('small', {}, k <= cur ? L.name : '???'))));
+  if (celebrate && celebrate.id === t.id) return h('div', { class: 'stack' }, track, unfoldCard(t, celebrate));
+  if (cur >= n) return h('div', { class: 'stack' }, track, transmitCard(t, t.final || ''));
+  const L = layers[cur], beats = (chOf('coding').beats || []), beat = beats.length ? beats[cur % beats.length] : '';
+  const quizKey = `rogue_quiz_${t.id}_${band}_${cur}`, help = t.help || 'full';
+  const head = h('div', { class: 'lhead' }, h('p', { class: 'cap' }, `▸ Layer ${cur + 1} of ${n}`), h('h4', {}, L.name, L.kind === 'debug' ? h('span', { class: 'pill bug' }, 'Bug hunt') : null),
+    beat ? h('p', { class: 'beat sm' }, beat) : null, h('p', { class: 'lbrief' }, L.brief),
+    L.kind === 'debug' ? h('p', { class: 'bugrep' }, h('b', {}, 'Bug report: '), 'This layer already has a program, but it does not work. ', L.bug || 'Run it, compare the output, and find what is wrong.') : null);
+  if (!flag(quizKey)) return h('div', { class: 'stack' }, track, head, quizCard(L, `${t.id}${cur}`, () => { setFlag(quizKey); renderGame(); }), hintsView({ id: t.id + ':' + cur, title: t.title, hints: L.hints }));
+  const guide = Array.isArray(L.guide) && help !== 'none' ? L.guide : null;
+  return h('div', { class: 'stack' }, track, head,
+    lab(t, { key: `rogue_prog4_${t.id}_${band}_${cur}`, cipher: L.input, guide, help, loop: L.loop, empty: band === 4, start: L.start, quiet: L.kind === 'debug' && help === 'short', send: 'Test this layer', cipherLabel: `Layer ${cur + 1} signal (what the AI left behind)`, openHelp: firstHelp && !guide,
+      submit: (o) => api('/stage', { taskId: t.id, output: o }),
+      onCorrect: async (r) => { celebrate = { id: t.id, from: L.input, to: r.output || '', n: cur + 1, total: n }; await refresh(true); },
+      wrong: (r) => (r.match >= 90 ? `✖ So close! ${r.match}% is right. The red letters in the green box are the ones to fix.` : `✖ Not yet. ${r.match}% of the letters are in the right place. The red letters in the green box are wrong.`) }),
+    hintsView({ id: t.id + ':' + cur, title: t.title, hints: L.hints }));
+}
+/* A warm-up question before each layer. Wrong answers never cost anything; the third miss shows the answer. */
+function quizCard(L, seed, onPass) {
+  const q = L.quiz, fb = h('p', { class: 'fb', role: 'status' }), go = h('button', { class: 'btn', type: 'button', hidden: true, onclick: onPass }, 'Start this layer');
+  let miss = 0, done = false; const sd = Array.from(seed).reduce((a, c) => a + c.charCodeAt(0), 0), order = q.o.map((_, i) => i); for (let i = order.length - 1; i > 0; i--) { const j = (sd * (i + 3)) % (i + 1); [order[i], order[j]] = [order[j], order[i]]; }
+  const btns = order.map((i) => h('button', { class: 'btn alt opt', type: 'button', onclick: (e) => {
+    if (done) return;
+    if (i === q.a) { done = true; e.currentTarget.classList.add('good'); fb.className = 'fb ok'; fb.textContent = '✔ ' + q.why; go.hidden = false; go.focus(); sfx.ok(); return; }
+    miss++; e.currentTarget.classList.add('nope'); e.currentTarget.disabled = true; sfx.bad(); fb.className = 'fb bad'; void fb.offsetWidth;
+    fb.textContent = miss >= 3 ? 'The answer is highlighted. ' + q.why : 'Not quite. Try another one.';
+    if (miss >= 3) { done = true; btns.forEach((b, k) => { if (order[k] === q.a) b.classList.add('good'); }); go.hidden = false; }
+  } }, q.o[i]));
+  return h('div', { class: 'quiz' }, h('p', { class: 'cap' }, '▸ Warm-up: predict before you code'), h('p', { class: 'qq' }, q.q), h('div', { class: 'opts' }, btns), fb, go);
+}
+/* The card that shows a layer coming undone: red scrambled letters turn green one by one. */
+function unfoldCard(t, c) {
+  const last = c.n >= c.total, from = Array.from(c.from), to = Array.from(c.to), len = Math.max(from.length, to.length), out = h('div', { class: 'term big unfold', 'aria-live': 'polite' });
+  const paint = (k) => out.replaceChildren(...Array.from({ length: len }, (_, i) => h('span', { class: i < k ? 'okc' : 'badc' }, (i < k ? to[i] : from[i]) ?? '')));
+  paint(0); let k = 0; const RM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (RM) paint(len); else { const id = setInterval(() => { k += 2; paint(Math.min(k, len)); if (k % 6 === 0) beep([400 + k * 12], 0.03, 'square'); if (k >= len) { clearInterval(id); sfx.win(); } }, 40); }
+  const fb = h('p', { class: 'fb', role: 'status' }), btn = h('button', { class: 'btn', type: 'button' }, last ? 'Transmit to core' : 'Next layer');
+  btn.addEventListener('click', async () => {
+    if (!last) { celebrate = null; sfx.ok(); return renderGame(); }
+    btn.disabled = true; try { const r = await api('/submit', { taskId: t.id, answer: c.to }); if (r.correct) { celebrate = null; return afterCorrect(r); } fb.className = 'fb bad'; fb.textContent = '✖ The core rejected the message. Try again.'; } catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { btn.disabled = false; } });
+  return h('div', { class: 'unfolded' }, h('p', { class: 'cap' }, `▸ Layer ${c.n} of ${c.total} unfolded`), out, h('p', { class: 'mute' }, last ? 'Every layer is undone. The whole message is back.' : `${c.total - c.n} layer${c.total - c.n === 1 ? '' : 's'} to go. The message is getting clearer.`), fb, btn);
+}
+function transmitCard(t, msg) {
+  const fb = h('p', { class: 'fb', role: 'status' }), btn = h('button', { class: 'btn', type: 'button' }, 'Transmit to core');
+  btn.addEventListener('click', async () => { btn.disabled = true; try { const r = await api('/submit', { taskId: t.id, answer: msg }); if (r.correct) { celebrate = null; return afterCorrect(r); } fb.className = 'fb bad'; fb.textContent = '✖ The core rejected the message.'; } catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { btn.disabled = false; } });
+  return h('div', { class: 'unfolded' }, h('p', { class: 'cap' }, '▸ Every layer unfolded'), h('div', { class: 'term big' }, h('span', { class: 'okc' }, msg)), fb, btn);
+}
+
+/* ---------- The block lab: toolbox, program, live output, coach, step-through runner ----------
+   ctx: key (where the program is saved), cipher (the text to decode), guide + help (the coach), loop/empty/start (the starting program),
+        send (button label), submit(output) -> result, onCorrect(result), wrong(result) -> message, quiet (coach gives no steps). */
+function lab(t, ctx) {
+  const key = ctx.key, mkId = () => Math.random().toString(36).slice(2, 9), D = O.DEFS;
   const mk = (ty) => ({ id: mkId(), t: ty, a: O.defaultArgs(ty), c: D[ty].container ? [] : undefined, e: D[ty].hasElse ? [] : undefined });
   const clean = (arr, depth = 0) => (Array.isArray(arr) && depth < 5 ? arr : []).filter((b) => b && D[b.t]).slice(0, 80).map((b) => ({ id: mkId(), t: b.t, a: { ...O.defaultArgs(b.t), ...(b.a || {}) }, c: D[b.t].container ? clean(b.c, depth + 1) : undefined, e: D[b.t].hasElse ? clean(b.e, depth + 1) : undefined }));
+  const starter = () => { if (ctx.start) return clean(ctx.start); if (!ctx.loop || ctx.empty) return []; const l = mk('each'); l.c.push(mk('add')); return [l]; }; /* the loop and "add ch to output" can already be in place */
   let prog; try { prog = clean(JSON.parse(localStorage.getItem(key))); } catch { prog = []; }
-  const starter = () => { const l = mk('each'); l.c.push(mk('add')); return [l]; }; /* the loop and "add ch to output" are already in place */
   if (!prog.length) prog = starter();
   let focus = null; /* { id, w: 'c' | 'e' }: which list a tapped block goes into */
   const save = () => { try { localStorage.setItem(key, JSON.stringify(prog)); } catch { /* ignore */ } };
@@ -249,9 +318,9 @@ function decoderView(t) {
   const whereMsg = (ty) => (D[ty].root ? 'That block goes outside the loops, at the top level.' : 'That block goes inside a "for each character" loop.');
 
   const outEl = h('div', { class: 'term out', 'aria-live': 'polite' }), fb = h('p', { class: 'fb', role: 'status' }), meter = h('div', { class: 'meter', hidden: true }, h('i')), ws = h('div', { class: 'ws' });
-  const send = h('button', { class: 'btn', type: 'button' }, 'Transmit to core');
-  const help = t.help || 'full', guide = Array.isArray(t.guide) && help !== 'none' ? t.guide : null, coach = h('div', { class: 'coach', 'aria-live': 'polite', hidden: !guide }), palBtns = {};
-  let showAll = false;
+  const send = h('button', { class: 'btn', type: 'button' }, ctx.send);
+  const help = ctx.help || 'full', guide = ctx.guide, coach = h('div', { class: 'coach', 'aria-live': 'polite', hidden: !guide }), palBtns = {};
+  let showAll = false, lastMarks = null; /* lastMarks: { out, marks } from the last failed test, used to colour right and wrong letters */
   /* ---- The coach: compares the player's program with the reference one and says what to do next ---- */
   const argKey = (x) => { const a = x.a || {}, lt = (v) => (String(v ?? '').toLowerCase() === 'space' ? ' ' : String(v ?? '')); return x.t === 'shift' ? String(a.n) : x.t === 'set' || x.t === 'addText' ? lt(a.v) : x.t === 'if' ? [a.k, !!a.neg, a.k === 'equals' ? lt(a.v) : '', a.k === 'multiple' ? a.n : ''].join('|') : ''; };
   const same = (x, y) => x && y && x.t === y.t && x.d === y.d && argKey(x) === argKey(y);
@@ -264,35 +333,45 @@ function decoderView(t) {
     if (x.t === 'shift') return `shift ch by ${a.n}`; if (x.t === 'set') return `set ch to ${lit(a.v)}`; if (x.t === 'addText') return `add text “${lit(a.v)}” to output`;
     if (x.t === 'if') return 'if ' + (a.neg ? 'NOT ' : '') + (O.COND[a.k] || a.k) + (a.k === 'equals' ? ` “${lit(a.v)}”` : a.k === 'multiple' ? ` ${a.n}` : '');
     return D[x.t].label; };
-  const where = (x) => (x.d > 0 ? 'It goes inside the loop.' : x.t === 'each' ? '' : 'It goes below the loop.');
+  const where = (x) => (x.d > 1 ? 'It goes inside the “if” block, under “then”.' : x.d > 0 ? 'It goes inside the loop.' : x.t === 'each' ? '' : 'It goes below the loop.');
   function coachInfo() {
     const S = toks(guide), P = toks(prog), total = S.filter(isBlk).length; let i = 0;
     while (i < S.length && i < P.length && same(S[i], P[i])) i++;
     const doneN = S.slice(0, i).filter(isBlk).length, base = { S, doneN, total };
-    if (i >= S.length && i >= P.length) return { ...base, done: true, msg: 'Your decoder is finished! Check the green box, then press Transmit to core.' };
+    if (i >= S.length && i >= P.length) return { ...base, done: true, msg: `Your program is finished! Check the green box, then press ${ctx.send}.` };
     const want = S[i], have = P[i];
     if (!want || !isBlk(want)) return { ...base, msg: 'This block is not part of the guide. Take it out with its ✕ button.' };
     if (have && have.t === want.t && have.d === want.d) {
       const msg = want.t === 'shift' ? `Change the number in “shift ch by” to ${want.a.n}. ${want.a.n < 0 ? 'The AI moved the letters forward, so we move them back.' : ''}` : `Change this block to: ${says(want)}.`;
       return { ...base, msg, fix: () => { Object.assign(have.b.a, want.a); draw(); } };
     }
+    if (have && isBlk(have) && same(P[i + 1], want)) return { ...base, msg: `“${lbl(have)}” is an extra block that breaks your program. Take it out with its ✕ button.` };
     if (P.slice(i + 1).some((x) => same(x, want))) return { ...base, msg: `“${lbl(want)}” is in the wrong place. Use the ▲ ▼ buttons to move it. ${where(want)}`, nudge: null };
     if (have && isBlk(have) && !S.some((x) => x.t === have.t)) return { ...base, msg: `“${lbl(have)}” is not needed. Take it out with its ✕ button.` };
     const how = want.t === 'if' ? 'Tap “if”, then choose the condition in the block.' : `Tap “${lbl(want)}”${want.t === 'shift' ? ' in the toolbox, then type the number in its box' : want.t === 'set' || want.t === 'addText' ? ' and type the character in its box' : ''}.`;
-    const nested = want.d > 1;
-    return { ...base, msg: `${how} ${where(want)}`.trim(), nudge: want.t, fix: nested ? null : () => { const nb = add(want.t); if (nb) { Object.assign(nb.a, want.a); draw(); } } };
+    /* a block nested inside an "if" goes into whichever then/else list is still open at this point in the player's program */
+    let open = null; for (const x of P.slice(0, i)) { if (x.t === 'else') open = open && { ...open, w: 'e' }; else if (x.t === 'end') open = open && open.up; else if (D[x.t] && D[x.t].container) open = { block: x.b, w: 'c', up: open }; }
+    const nested = want.d > 1, list = nested && open && open.block ? open.block[open.w] : null;
+    return { ...base, msg: `${how} ${where(want)}`.trim(), nudge: want.t, fix: nested ? (list ? () => { const nb = mk(want.t); Object.assign(nb.a, want.a); list.push(nb); draw(); sfx.ok(); } : null) : () => { const nb = add(want.t); if (nb) { Object.assign(nb.a, want.a); draw(); } } };
   }
   function drawCoach() {
-    if (!guide) return; const c = coachInfo(), cur = Math.min(c.doneN + 1, c.total);
+    if (!guide) return;
+    if (ctx.quiet) { coach.replaceChildren(h('p', { class: 'cap' }, '▸ Your coach'), h('p', { class: 'cnow' }, 'Something in this program is broken. Press “Run slowly” and watch what each block does to ch. Where does it go wrong?')); return; }
+    const c = coachInfo(), cur = Math.min(c.doneN + 1, c.total);
     Object.values(palBtns).forEach((b) => b.classList.remove('nudge')); if (c.nudge && palBtns[c.nudge]) palBtns[c.nudge].classList.add('nudge');
     let k = 0;
-    coach.replaceChildren(h('p', { class: 'cap' }, '▸ Your coach'),
+    coach.replaceChildren(...[h('p', { class: 'cap' }, '▸ Your coach'),
       h('p', { class: 'cnow' }, c.done ? '✔ ' + c.msg : `Step ${cur} of ${c.total}: ${c.msg}`),
       c.fix && help === 'full' ? h('button', { class: 'btn alt', type: 'button', onclick: c.fix }, 'Do this step for me') : null,
-      help === 'short' ? null : h('ol', { class: 'csteps' }, c.S.filter(isBlk).map((x) => { const n = k++, st = n < c.doneN ? 'done' : n === c.doneN && !c.done ? 'now' : 'next'; return h('li', { class: st }, h('span', {}, st === 'done' ? '✔' : st === 'now' ? '▶' : '○'), says(x)); })));
+      help === 'short' ? null : h('ol', { class: 'csteps' }, c.S.filter(isBlk).map((x) => { const n = k++, st = n < c.doneN ? 'done' : n === c.doneN && !c.done ? 'now' : 'next'; return h('li', { class: st }, h('span', {}, st === 'done' ? '✔' : st === 'now' ? '▶' : '○'), says(x)); }))].filter(Boolean));
   }
-  const out = () => O.run(prog, t.cipher);
-  function refreshOut() { outEl.textContent = out() || '(empty: your program has not added anything to the output yet)'; send.disabled = !prog.length; drawCoach(); }
+  const out = () => O.run(prog, ctx.cipher);
+  function refreshOut() {
+    const o = out();
+    if (lastMarks && lastMarks.out === o && lastMarks.marks) outEl.replaceChildren(...Array.from(o).map((ch, i) => h('span', { class: lastMarks.marks[i] === '1' ? 'okc' : 'badc' }, ch)));
+    else outEl.textContent = o || '(empty: your program has not added anything to the output yet)';
+    send.disabled = !prog.length; drawCoach();
+  }
   function add(ty) {
     let target = null;
     if (D[ty].root) target = prog;
@@ -333,7 +412,7 @@ function decoderView(t) {
     return [not, sel, val];
   }
   function blockEl(b, arr) {
-    const d = D[b.t], el = h('div', { class: `block t-${b.t}` });
+    const d = D[b.t], el = h('div', { class: `block t-${b.t}`, 'data-bid': b.id });
     const grip = h('span', { class: 'grip', title: 'Drag to move' }, '⠿');
     grip.addEventListener('mousedown', () => { el.draggable = true; });
     el.addEventListener('dragstart', (e) => { e.stopPropagation(); e.dataTransfer.setData('text/plain', JSON.stringify({ id: b.id })); e.dataTransfer.effectAllowed = 'move'; });
@@ -349,38 +428,80 @@ function decoderView(t) {
     if (b.t === 'if') { el.append(sec('then:', b.c, 'c')); el.append(sec('else:', b.e, 'e')); }
     return el;
   }
-  function draw() { ws.replaceChildren(h('div', { class: 'flow' }, '▼ INTERCEPTED SIGNAL ▼'), listEl(prog), h('div', { class: 'flow' }, '▼ OUTPUT ▼')); refreshOut(); save(); }
+  function draw() { stopRun(); ws.replaceChildren(h('div', { class: 'flow' }, '▼ INTERCEPTED SIGNAL ▼'), listEl(prog), h('div', { class: 'flow' }, '▼ OUTPUT ▼')); refreshOut(); save(); }
 
-  const need = guide && help === 'full' ? new Set([...toks(guide).filter(isBlk).map((x) => x.t), 'each', 'add']) : null;
+  /* ---- Run slowly: replays the program one character at a time and lights up the blocks as they run ---- */
+  const run = h('div', { class: 'tracer', hidden: true }), playBtn = h('button', { class: 'btn alt sm', type: 'button' }, '▶ Play');
+  let frames = [], fi = -1, timer = null, speed = 700;
+  const speedSel = h('select', { 'aria-label': 'Speed' }, h('option', { value: '1100' }, 'Slow'), h('option', { value: '700', selected: true }, 'Medium'), h('option', { value: '250' }, 'Fast'));
+  const tiles = h('div', { class: 'tiles', 'aria-hidden': 'true' }), steps = h('ul', { class: 'rsteps', 'aria-live': 'polite' }), rout = h('div', { class: 'term out rout' }), rmsg = h('p', { class: 'cap' });
+  function clearLit() { ws.querySelectorAll('.run, .run-now').forEach((e) => e.classList.remove('run', 'run-now')); }
+  function stopRun() { clearInterval(timer); timer = null; playBtn.textContent = '▶ Play'; clearLit(); }
+  function showFrame() {
+    clearLit(); const f = frames[fi]; if (!f) { tiles.replaceChildren(); steps.replaceChildren(); rout.textContent = ''; rmsg.textContent = 'Ready. Press Play or Step.'; return; }
+    if (f.kind === 'char') {
+      const src = frames.filter((x) => x.loop === f.loop);
+      tiles.replaceChildren(...src.map((x, i) => h('span', { class: 'tile' + (i < f.i ? ' past' : i === f.i ? ' cur' : ''), }, x.from === ' ' ? '␣' : x.from)));
+      rmsg.textContent = `Looking at ch = “${f.from === ' ' ? 'space' : f.from}”   (position i = ${f.i})`;
+      const line = (s) => { const fnd = find(s.id), blk = fnd && fnd.block, txt = blk ? says(blk) : s.t; const el = ws.querySelector(`[data-bid="${s.id}"]`); if (el) el.classList.add('run'); return h('li', { class: s.t }, h('span', {}, txt), h('i', {}, s.t === 'if' ? (s.yes ? ' → yes' : ' → no') : s.t === 'add' ? ` → “${s.ch === ' ' ? 'space' : s.ch}” goes to the output` : ` → ch is now “${s.ch === ' ' ? 'space' : s.ch}”`)); };
+      steps.replaceChildren(...(f.steps.length ? f.steps.map(line) : [h('li', { class: 'mute' }, 'No blocks ran. Nothing was added to the output.')]));
+      const last = f.steps[f.steps.length - 1]; const lel = last && ws.querySelector(`[data-bid="${last.id}"]`); if (lel) { lel.classList.remove('run'); lel.classList.add('run-now'); }
+      const le = ws.querySelector(`[data-bid="${f.loop}"]`); if (le) le.classList.add('run');
+      rout.replaceChildren(...Array.from(f.out.slice(0, -(f.to.length) || undefined) || '').map((c) => h('span', {}, c)), h('span', { class: 'new' }, f.to));
+      if (!f.to) rout.replaceChildren(document.createTextNode(f.out));
+    } else {
+      tiles.replaceChildren(); const le = ws.querySelector(`[data-bid="${f.id}"]`); if (le) le.classList.add('run-now');
+      rmsg.textContent = f.t === 'reverse' ? 'Flipping the whole text around…' : 'Flipping each word…'; steps.replaceChildren(h('li', {}, h('span', {}, D[f.t].label), h('i', {}, ` → “${f.from}” becomes “${f.to}”`))); rout.textContent = f.to;
+    }
+  }
+  function startRun() { frames = O.trace(prog, ctx.cipher).frames; fi = -1; if (!frames.length) { showFrame(); rmsg.textContent = 'Your program has nothing to run yet. Add a “for each character” loop or a whole-text block first.'; return false; } return true; }
+  function stepRun(d) {
+    if (fi === -1 && d > 0 || !frames.length) if (!startRun()) return;
+    fi = Math.max(0, Math.min(frames.length - 1, fi + d)); showFrame();
+    if (fi >= frames.length - 1) { clearInterval(timer); timer = null; playBtn.textContent = '↺ Replay'; rmsg.textContent += '   ✔ Done'; } else playBtn.textContent = timer ? '⏸ Pause' : '▶ Play';
+    beep([700 + (fi % 5) * 60], 0.025, 'square');
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { clearInterval(timer); timer = null; playBtn.textContent = '▶ Play'; return; }
+    if (fi < 0 || fi >= frames.length - 1) { if (!startRun()) return; fi = -1; }
+    playBtn.textContent = '⏸ Pause'; stepRun(1); if (fi < frames.length - 1) timer = setInterval(() => stepRun(1), speed);
+  });
+  speedSel.addEventListener('change', () => { speed = +speedSel.value; if (timer) { clearInterval(timer); timer = setInterval(() => stepRun(1), speed); } });
+  run.append(h('p', { class: 'cap' }, '▸ Run slowly: see what each block does'), tiles, rmsg, steps, h('p', { class: 'cap' }, 'Output so far'), rout,
+    h('div', { class: 'rctl' }, h('button', { class: 'btn alt sm', type: 'button', onclick: () => { stopRun(); if (startRun()) { fi = 0; showFrame(); } } }, '⏮ Restart'), h('button', { class: 'btn alt sm', type: 'button', onclick: () => { if (timer) { clearInterval(timer); timer = null; } stepRun(-1); } }, '◀ Back'), playBtn,
+      h('button', { class: 'btn alt sm', type: 'button', onclick: () => { if (timer) { clearInterval(timer); timer = null; } stepRun(1); } }, 'Step ▶'), h('label', { class: 'spd' }, 'Speed ', speedSel), h('button', { class: 'link', type: 'button', onclick: () => { stopRun(); run.hidden = true; } }, 'Close')));
+  const runBtn = h('button', { class: 'btn alt', type: 'button', onclick: () => { run.hidden = !run.hidden; stopRun(); if (!run.hidden) { frames = []; fi = -1; showFrame(); run.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } } }, '▶ Run slowly');
+
+  const need = guide && help === 'full' ? new Set([...toks(guide).filter(isBlk).map((x) => x.t), ...(ctx.loop ? ['each', 'add'] : [])]) : null;
   const pal = h('div', { class: 'pal' });
   function drawPal() {
     const types = O.ORDER.filter((ty) => !need || showAll || need.has(ty)), cats = []; types.forEach((ty) => { if (!cats.includes(D[ty].cat)) cats.push(D[ty].cat); });
     Object.keys(palBtns).forEach((k) => delete palBtns[k]);
     pal.replaceChildren(...cats.map((c) => [h('p', { class: 'cap pc' }, c), types.filter((ty) => D[ty].cat === c).map((ty) => { const b = h('button', { type: 'button', class: 't-' + ty, draggable: 'true', title: D[ty].desc }, D[ty].label, h('small', {}, D[ty].desc));
       b.addEventListener('click', () => add(ty)); b.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', JSON.stringify({ pal: ty })); e.dataTransfer.effectAllowed = 'copy'; }); palBtns[ty] = b; return b; })]).flat(Infinity),
-      need ? h('button', { class: 'link', type: 'button', onclick: () => { showAll = !showAll; drawPal(); drawCoach(); } }, showAll ? 'Show fewer blocks' : 'Show all blocks') : null);
+      ...(need ? [h('button', { class: 'link', type: 'button', onclick: () => { showAll = !showAll; drawPal(); drawCoach(); } }, showAll ? 'Show fewer blocks' : 'Show all blocks')] : []));
   }
   drawPal();
   send.addEventListener('click', async () => {
-    send.disabled = true; fb.className = 'fb'; fb.textContent = 'Transmitting…';
-    try { const r = await api('/submit', { taskId: t.id, answer: out() });
-      if (r.correct) { fb.className = 'fb ok'; fb.textContent = '✔ SIGNATURE MATCH. ACCESS GRANTED.'; try { localStorage.removeItem(key); } catch { /* ignore */ } return afterCorrect(r); }
-      fb.className = 'fb bad'; fb.textContent = `✖ SIGNATURE MISMATCH. ${r.match}% of the message is in the right place. Debug your program.`; meter.hidden = false; meter.firstChild.style.width = (r.match || 0) + '%'; sfx.bad(); void fb.offsetWidth;
+    send.disabled = true; fb.className = 'fb'; fb.textContent = 'Checking…'; const mine = out();
+    try { const r = await ctx.submit(mine);
+      if (r.correct) { fb.className = 'fb ok'; fb.textContent = '✔ SIGNATURE MATCH. ACCESS GRANTED.'; lastMarks = null; try { localStorage.removeItem(key); } catch { /* ignore */ } return ctx.onCorrect(r); }
+      fb.className = 'fb bad'; fb.textContent = ctx.wrong(r); meter.hidden = false; meter.firstChild.style.width = (r.match || 0) + '%'; lastMarks = r.marks ? { out: mine, marks: r.marks } : null; sfx.bad(); void fb.offsetWidth;
     } catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { refreshOut(); } });
   draw();
-  const lvl = S.team && S.team.grade ? h('p', { class: 'mute lvl' }, 'Level: ', h('b', {}, gradeLabel(S.team.grade)), ' ', h('button', { class: 'link', type: 'button', onclick: () => { regrade.add(t.id); renderGame(); } }, 'Change')) : null;
-  return h('div', { class: 'stack' }, lvl, demoNote('Demo message to decode into:', t.demoAnswer),
-    h('details', { class: 'help', ...(firstHelp && !guide ? { open: true } : {}) }, h('summary', {}, 'What am I doing?'), h('div', {},
+  return h('div', { class: 'stack' },
+    h('details', { class: 'help', ...(ctx.openHelp ? { open: true } : {}) }, h('summary', {}, 'What am I doing?'), h('div', {},
       h('p', {}, 'The AI scrambled a message. You build a little program that turns it back into English.'),
       h('ul', {}, h('li', {}, 'The ', h('b', {}, 'for each character'), ' loop looks at the message one letter at a time. ', h('b', {}, 'ch'), ' is the letter it is looking at.'),
         h('li', {}, 'Tap a block to add it. Blocks go inside the loop, above ', h('b', {}, 'add ch to output'), ', which keeps the letter.'),
-        h('li', {}, 'The green box shows your result as you build. When it reads like English, press ', h('b', {}, 'Transmit to core'), '.')))),
-    h('div', {}, h('p', { class: 'cap' }, '▸ Intercepted signal (scrambled by the rogue AI)'), h('div', { class: 'term cipher' }, t.cipher)),
+        h('li', {}, 'Some scrambles work on the whole message. Those blocks go outside the loop.'),
+        h('li', {}, 'The green box shows your result as you build. Stuck? Press ', h('b', {}, 'Run slowly'), ' to watch your blocks work one letter at a time.'),
+        h('li', {}, 'When the green box reads like English, press ', h('b', {}, ctx.send), '.')))),
+    h('div', {}, h('p', { class: 'cap' }, '▸ ' + ctx.cipherLabel), h('div', { class: 'term cipher' }, ctx.cipher)),
     coach,
     h('div', { class: 'lab-grid' }, h('div', {}, h('p', { class: 'cap' }, '▸ Toolbox'), pal), h('div', {}, h('p', { class: 'cap' }, '▸ Your program (runs top to bottom)'), ws),
       h('div', { class: 'out-col' }, h('p', { class: 'cap' }, '▸ Program output (live preview)'), outEl, fb, meter,
-        h('div', { class: 'ans' }, send, h('button', { class: 'btn alt', type: 'button', onclick: () => { prog = starter(); focus = null; draw(); } }, 'Start over')))),
-    hintsView(t));
+        h('div', { class: 'ans' }, send, runBtn, h('button', { class: 'btn alt', type: 'button', onclick: () => { prog = starter(); focus = null; lastMarks = null; meter.hidden = true; draw(); } }, ctx.start ? 'Reset the bug' : 'Start over')), run)));
 }
 
 /* ---------- Final override, reveal, victory ---------- */
