@@ -175,7 +175,7 @@ body.cine .pop{animation-play-state:paused}
 
 
 /* ---------- Interactive task widgets (see widgets.js) ---------- */
-.prompt{font:400 1.15rem/1.65 var(--read);color:var(--tx);max-width:42em}
+.prompt{font:400 1.15rem/1.65 var(--read);color:var(--tx);max-width:42em;white-space:pre-line}
 .wd{display:grid;gap:1rem}
 .mono{font-family:var(--mono)}
 .btn.sm{min-height:40px;padding:.35rem .9rem;font-size:.95rem}.btn.ghost{border-style:dashed}
