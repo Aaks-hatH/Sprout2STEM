@@ -165,69 +165,97 @@ function questionView(t) {
 /* ---------- The decoder lab (block coding) ---------- */
 function decoderView(t) {
   if (t.solved) return h('div', { class: 'solved' }, '✔ Message decoded');
-  const key = 'rogue_prog_' + t.id, mkId = () => Math.random().toString(36).slice(2, 9);
-  const defaults = (ty) => { const a = {}; O.DEFS[ty].args.forEach((x) => { a[x.k] = x.def; }); return a; };
-  const mk = (ty) => ({ id: mkId(), t: ty, a: defaults(ty), c: O.DEFS[ty].container ? [] : undefined });
-  const clean = (arr, depth = 0) => (Array.isArray(arr) ? arr : []).filter((b) => b && O.DEFS[b.t] && !(O.DEFS[b.t].container && depth > 0)).slice(0, 60).map((b) => ({ id: mkId(), t: b.t, a: { ...defaults(b.t), ...(b.a || {}) }, c: O.DEFS[b.t].container ? clean(b.c, depth + 1) : undefined }));
+  const key = 'rogue_prog2_' + t.id, mkId = () => Math.random().toString(36).slice(2, 9), D = O.DEFS;
+  const mk = (ty) => ({ id: mkId(), t: ty, a: O.defaultArgs(ty), c: D[ty].container ? [] : undefined, e: D[ty].hasElse ? [] : undefined });
+  const clean = (arr, depth = 0) => (Array.isArray(arr) && depth < 5 ? arr : []).filter((b) => b && D[b.t]).slice(0, 80).map((b) => ({ id: mkId(), t: b.t, a: { ...O.defaultArgs(b.t), ...(b.a || {}) }, c: D[b.t].container ? clean(b.c, depth + 1) : undefined, e: D[b.t].hasElse ? clean(b.e, depth + 1) : undefined }));
   let prog; try { prog = clean(JSON.parse(localStorage.getItem(key))); } catch { prog = []; }
-  let focus = null;
+  if (!prog.length) prog = [mk('each')]; /* start with the loop in place */
+  let focus = null; /* { id, w: 'c' | 'e' }: which list a tapped block goes into */
   const save = () => { try { localStorage.setItem(key, JSON.stringify(prog)); } catch { /* ignore */ } };
-  const find = (id, arr = prog) => { for (let i = 0; i < arr.length; i++) { if (arr[i].id === id) return { arr, i, block: arr[i] }; if (arr[i].c) { const r = find(id, arr[i].c); if (r) return r; } } return null; };
-  const holds = (b, arr) => !!b.c && (b.c === arr || b.c.some((x) => holds(x, arr)));
+  const lists = (b) => [b.c, b.e].filter(Boolean);
+  const find = (id, arr = prog) => { for (let i = 0; i < arr.length; i++) { if (arr[i].id === id) return { arr, i, block: arr[i] }; for (const l of lists(arr[i])) { const r = find(id, l); if (r) return r; } } return null; };
+  const holds = (b, arr) => lists(b).some((l) => l === arr || l.some((x) => holds(x, arr)));
+  const allowed = (ty, arr) => (D[ty].root ? arr === prog : arr !== prog);
+  const whereMsg = (ty) => (D[ty].root ? 'That block goes outside the loops, at the top level.' : 'That block goes inside a "for each character" loop.');
 
   const outEl = h('div', { class: 'term out', 'aria-live': 'polite' }), fb = h('p', { class: 'fb', role: 'status' }), meter = h('div', { class: 'meter', hidden: true }, h('i')), ws = h('div', { class: 'ws' });
   const send = h('button', { class: 'btn', type: 'button' }, 'Transmit to core');
   const out = () => O.run(prog, t.cipher);
-  function refreshOut() { outEl.textContent = prog.length ? out() : '(your decoder is empty: add blocks)'; send.disabled = !prog.length; }
-  function add(ty) { let target = prog; if (focus && ty !== 'repeat') { const f = find(focus); if (f) target = f.block.c; } target.push(mk(ty)); draw(); sfx.ok(); }
+  function refreshOut() { outEl.textContent = out() || '(empty: your program has not added anything to the output yet)'; send.disabled = !prog.length; }
+  function add(ty) {
+    let target = null;
+    if (D[ty].root) target = prog;
+    else if (focus) { const f = find(focus.id); target = f && f.block[focus.w]; }
+    if (!target) { const lp = prog.filter((b) => b.t === 'each').pop(); target = lp && lp.c; }
+    if (!target) return toast('Put a "for each character" loop in first, then add blocks inside it.');
+    target.push(mk(ty)); draw(); sfx.ok();
+  }
   function drop(arr, l, e) {
     let p; try { p = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { return; }
     const kids = [...l.children].filter((c) => c.classList.contains('block'));
     let idx = kids.findIndex((c) => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; }); if (idx < 0) idx = arr.length;
-    if (p.pal && O.DEFS[p.pal]) { if (p.pal === 'repeat' && arr !== prog) return toast('Repeat blocks cannot go inside other repeats.'); arr.splice(idx, 0, mk(p.pal)); }
-    else if (p.id) { const f = find(p.id); if (!f || holds(f.block, arr)) return; if (f.block.c && arr !== prog) return toast('Repeat blocks cannot go inside other repeats.'); f.arr.splice(f.i, 1); if (f.arr === arr && f.i < idx) idx--; arr.splice(idx, 0, f.block); }
+    if (p.pal && D[p.pal]) { if (!allowed(p.pal, arr)) return toast(whereMsg(p.pal)); arr.splice(idx, 0, mk(p.pal)); }
+    else if (p.id) { const f = find(p.id); if (!f || holds(f.block, arr)) return; if (!allowed(f.block.t, arr)) return toast(whereMsg(f.block.t)); f.arr.splice(f.i, 1); if (f.arr === arr && f.i < idx) idx--; arr.splice(idx, 0, f.block); }
     draw();
   }
   function listEl(arr) {
-    const l = h('div', { class: 'blocks' }); if (!arr.length) l.append(h('p', { class: 'empty-ws' }, arr === prog ? 'Drag blocks here, or tap a block in the toolbox.' : 'Drop blocks inside'));
+    const l = h('div', { class: 'blocks' }); if (!arr.length) l.append(h('p', { class: 'empty-ws' }, arr === prog ? 'Drag blocks here, or tap one in the toolbox.' : 'Drop blocks here'));
     arr.forEach((b) => l.append(blockEl(b, arr)));
     l.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); l.classList.add('over'); });
     l.addEventListener('dragleave', (e) => { if (!l.contains(e.relatedTarget)) l.classList.remove('over'); });
     l.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); l.classList.remove('over'); drop(arr, l, e); });
     return l;
   }
+  const mkInput = (b, x, d) => {
+    const inp = h('input', { class: x.kind === 'text' ? 'ch' : '', type: x.kind === 'int' ? 'number' : 'text', 'aria-label': d.label + ' value', title: d.desc, ...(x.kind === 'int' ? { min: x.min, max: x.max } : { maxlength: x.len }), value: b.a[x.k] });
+    inp.addEventListener('input', () => { if (x.kind === 'text') b.a[x.k] = inp.value; else { const n = parseInt(inp.value, 10); b.a[x.k] = Number.isFinite(n) ? Math.min(x.max, Math.max(x.min, n)) : x.def; } refreshOut(); save(); });
+    return inp;
+  };
+  function condRow(b) {
+    const a = b.a, sel = h('select', { 'aria-label': 'Condition' }, Object.entries(O.COND).map(([k, v]) => h('option', { value: k, ...(a.k === k ? { selected: true } : {}) }, v)));
+    sel.addEventListener('change', () => { a.k = sel.value; draw(); });
+    const not = h('label', { class: 'not' }, h('input', { type: 'checkbox', ...(a.neg ? { checked: true } : {}) }), 'not'); not.firstChild.addEventListener('change', (e) => { a.neg = e.target.checked; refreshOut(); save(); });
+    const val = a.k === 'equals' ? h('input', { class: 'ch', maxlength: 5, value: a.v, 'aria-label': 'equals value', title: 'Type the word space for a space' }) : a.k === 'multiple' ? h('input', { type: 'number', min: 1, max: 50, value: a.n, 'aria-label': 'multiple of' }) : null;
+    if (val) val.addEventListener('input', () => { if (a.k === 'equals') a.v = val.value; else { const n = parseInt(val.value, 10); a.n = Number.isFinite(n) ? Math.min(50, Math.max(1, n)) : 2; } refreshOut(); save(); });
+    return [not, sel, val];
+  }
   function blockEl(b, arr) {
-    const d = O.DEFS[b.t], el = h('div', { class: `block t-${b.t}${focus === b.id ? ' focus' : ''}` });
+    const d = D[b.t], el = h('div', { class: `block t-${b.t}` });
     const grip = h('span', { class: 'grip', title: 'Drag to move' }, '⠿');
     grip.addEventListener('mousedown', () => { el.draggable = true; });
     el.addEventListener('dragstart', (e) => { e.stopPropagation(); e.dataTransfer.setData('text/plain', JSON.stringify({ id: b.id })); e.dataTransfer.effectAllowed = 'move'; });
     el.addEventListener('dragend', () => { el.draggable = false; }); el.addEventListener('mouseup', () => { el.draggable = false; });
-    const lbl = h('span', { class: 'lbl', title: d.container ? 'Tap to add blocks inside this' : d.desc, onclick: d.container ? () => { focus = focus === b.id ? null : b.id; draw(); } : null }, d.label + (d.container && focus === b.id ? ' (adding inside)' : ''));
-    const args = d.args.map((x) => { const inp = h('input', { class: x.kind === 'char' ? 'ch' : '', type: x.kind === 'int' ? 'number' : 'text', 'aria-label': d.label + ' ' + x.k, ...(x.kind === 'int' ? { min: x.min, max: x.max } : { maxlength: 1 }), value: b.a[x.k] });
-      inp.addEventListener('input', () => { if (x.kind === 'char') { inp.value = inp.value.toUpperCase(); b.a[x.k] = inp.value; } else { const n = parseInt(inp.value, 10); b.a[x.k] = Number.isFinite(n) ? Math.min(x.max, Math.max(x.min, n)) : x.def; } refreshOut(); save(); });
-      return [x.label ? h('span', { class: 'mute' }, x.label) : null, inp]; });
-    const mv = (dir) => () => { const j = arr.indexOf(b) + dir; if (j < 0 || j >= arr.length) return; [arr[j], arr[arr.indexOf(b)]] = [arr[arr.indexOf(b)], arr[j]]; draw(); };
+    const mv = (dir) => () => { const k = arr.indexOf(b), j = k + dir; if (j < 0 || j >= arr.length) return; [arr[j], arr[k]] = [arr[k], arr[j]]; draw(); };
     const ctl = h('div', { class: 'ctl' }, h('button', { type: 'button', 'aria-label': 'Move up', onclick: mv(-1) }, '▲'), h('button', { type: 'button', 'aria-label': 'Move down', onclick: mv(1) }, '▼'),
-      h('button', { type: 'button', 'aria-label': 'Delete block', onclick: () => { arr.splice(arr.indexOf(b), 1); if (focus === b.id) focus = null; draw(); } }, '✕'));
-    el.append(h('div', { class: 'row' }, grip, lbl, args, ctl)); if (b.c) el.append(h('div', { class: 'inner' }, listEl(b.c)));
+      h('button', { type: 'button', 'aria-label': 'Delete block', onclick: () => { arr.splice(arr.indexOf(b), 1); if (focus && focus.id === b.id) focus = null; draw(); } }, '✕'));
+    const head = b.t === 'if' ? [h('span', { class: 'lbl' }, 'if'), condRow(b)] : [h('span', { class: 'lbl', title: d.desc }, d.label), d.args.map((x) => mkInput(b, x, d))];
+    el.append(h('div', { class: 'row' }, grip, head, b.t === 'each' ? h('span', { class: 'mute' }, '(ch = the character, i = its position)') : null, ctl));
+    const sec = (title, list, w) => { const on = focus && focus.id === b.id && focus.w === w;
+      return h('div', { class: 'sec' + (on ? ' on' : '') }, h('button', { class: 'sec-h', type: 'button', title: 'Tap to choose where toolbox blocks go', onclick: () => { focus = on ? null : { id: b.id, w }; draw(); } }, title + (on ? '  ← toolbox blocks go here' : '')), listEl(list)); };
+    if (b.t === 'each') el.append(sec('do this for every character:', b.c, 'c'));
+    if (b.t === 'if') { el.append(sec('then:', b.c, 'c')); el.append(sec('else:', b.e, 'e')); }
     return el;
   }
   function draw() { ws.replaceChildren(h('div', { class: 'flow' }, '▼ INTERCEPTED SIGNAL ▼'), listEl(prog), h('div', { class: 'flow' }, '▼ OUTPUT ▼')); refreshOut(); save(); }
 
-  const pal = h('div', { class: 'pal' }, O.ORDER.map((ty) => { const b = h('button', { type: 'button', class: 't-' + ty, draggable: true, title: O.DEFS[ty].desc }, O.DEFS[ty].label, h('small', {}, O.DEFS[ty].desc));
-    b.addEventListener('click', () => add(ty)); b.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', JSON.stringify({ pal: ty })); e.dataTransfer.effectAllowed = 'copy'; }); return b; }));
+  const cats = []; O.ORDER.forEach((ty) => { const c = D[ty].cat; if (!cats.includes(c)) cats.push(c); });
+  const pal = h('div', { class: 'pal' }, cats.map((c) => [h('p', { class: 'cap pc' }, c), O.ORDER.filter((ty) => D[ty].cat === c).map((ty) => { const b = h('button', { type: 'button', class: 't-' + ty, draggable: true, title: D[ty].desc }, D[ty].label, h('small', {}, D[ty].desc));
+    b.addEventListener('click', () => add(ty)); b.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', JSON.stringify({ pal: ty })); e.dataTransfer.effectAllowed = 'copy'; }); return b; })]));
   send.addEventListener('click', async () => {
     send.disabled = true; fb.className = 'fb'; fb.textContent = 'Transmitting…';
     try { const r = await api('/submit', { taskId: t.id, answer: out() });
       if (r.correct) { fb.className = 'fb ok'; fb.textContent = '✔ SIGNATURE MATCH. ACCESS GRANTED.'; try { localStorage.removeItem(key); } catch { /* ignore */ } return afterCorrect(r); }
-      fb.className = 'fb bad'; fb.textContent = `✖ SIGNATURE MISMATCH. ${r.match}% of the message is in the right place. Keep decoding.`; meter.hidden = false; meter.firstChild.style.width = (r.match || 0) + '%'; sfx.bad(); void fb.offsetWidth;
+      fb.className = 'fb bad'; fb.textContent = `✖ SIGNATURE MISMATCH. ${r.match}% of the message is in the right place. Debug your program.`; meter.hidden = false; meter.firstChild.style.width = (r.match || 0) + '%'; sfx.bad(); void fb.offsetWidth;
     } catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { refreshOut(); } });
   draw();
   return h('div', { class: 'stack' },
+    h('details', { class: 'help' }, h('summary', {}, 'How the decoder works (read this first)'), h('div', {},
+      h('p', {}, 'You are writing a tiny program. A ', h('b', {}, 'for each character'), ' loop walks through the text one character at a time and builds a brand new text.'),
+      h('ul', {}, h('li', {}, h('b', {}, 'ch'), ' is the current character. ', h('b', {}, 'i'), ' is its position, counting from 0.'), h('li', {}, 'Blocks run top to bottom. ', h('b', {}, 'if'), ' blocks choose what to do with ch.'), h('li', {}, 'A character only survives if you ', h('b', {}, 'add ch to output'), '.'), h('li', {}, 'Blocks on the top level (outside loops) run in order too, and each loop replaces the text with its output.'), h('li', {}, 'You can use more than one loop. The AI scrambled in several passes, so you will probably need to undo them in reverse.')))),
     h('div', {}, h('p', { class: 'cap' }, '▸ Intercepted signal (scrambled by the rogue AI)'), h('div', { class: 'term cipher' }, t.cipher)),
-    h('div', { class: 'lab-grid' }, h('div', {}, h('p', { class: 'cap' }, '▸ Toolbox'), pal), h('div', {}, h('p', { class: 'cap' }, '▸ Your decoder (runs top to bottom)'), ws),
-      h('div', { class: 'out-col' }, h('p', { class: 'cap' }, '▸ Decoder output (live preview)'), outEl, fb, meter,
-        h('div', { class: 'ans' }, send, h('button', { class: 'btn alt', type: 'button', onclick: () => { prog = []; focus = null; draw(); } }, 'Clear'))), ),
+    h('div', { class: 'lab-grid' }, h('div', {}, h('p', { class: 'cap' }, '▸ Toolbox'), pal), h('div', {}, h('p', { class: 'cap' }, '▸ Your program (runs top to bottom)'), ws),
+      h('div', { class: 'out-col' }, h('p', { class: 'cap' }, '▸ Program output (live preview)'), outEl, fb, meter,
+        h('div', { class: 'ans' }, send, h('button', { class: 'btn alt', type: 'button', onclick: () => { prog = [mk('each')]; focus = null; draw(); } }, 'Start over')))),
     hintsView(t));
 }
 
