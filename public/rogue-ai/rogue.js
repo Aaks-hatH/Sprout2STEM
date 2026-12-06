@@ -98,7 +98,7 @@ function renderJoin(code = '') {
     h('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; go.disabled = true;
       try { const d = await api('/join', { code: codeIn.value, team: teamIn.value }); token = d.token; localStorage.setItem('rogue_team', token); localStorage.setItem('rogue_code', d.code); sfx.ok(); await refresh(true); }
       catch (x) { err.textContent = x.message; sfx.bad(); } finally { go.disabled = false; } } },
-      h('label', { class: 'lab', for: 'code' }, 'Event code', codeIn), h('label', { class: 'lab', for: 'team' }, 'Team name', teamIn), err, go),
+      h('label', { class: 'lab', for: 'code' }, 'Event code', codeIn), h('label', { class: 'lab', for: 'team' }, 'Team name', teamIn), err, go, h('p', { class: 'mute mon-note' }, '👁 This event is monitored. Leaving the page, copying, screenshots and similar activity are logged for the host.')),
     h('button', { class: 'link', type: 'button', onclick: () => { const c = codeIn.value.trim(); if (!c) { err.textContent = 'Enter the event code first.'; return; } location.hash = 'watch=' + encodeURIComponent(c); startSpectate(c); } }, 'Just watch the live board'))));
 }
 
@@ -119,6 +119,7 @@ async function refresh(force) {
   if (!token || spectate) return;
   try {
     S = await api('/state'); offset = +new Date(S.now) - Date.now();
+    if (S.team && !S.team.demo && window.RogueIntegrity) window.RogueIntegrity.start(() => token);
     const sig = JSON.stringify([S.event.status, S.event.startedAt, S.team.finishedAt, S.team.allDone, S.stations.map((s) => [s.status, s.solved, s.total, s.tasks.length])]);
     const ss = JSON.stringify(S.stations.map((s) => s.status));
     if (ss !== lastStatusSig) { viewKey = null; lastStatusSig = ss; }
@@ -132,7 +133,7 @@ function renderGame() {
   const ev = S.event, tm = S.team;
   if (tm.finishedAt) return renderVictory();
   if (ev.status === 'lobby') return mount(hud(), h('main', { class: 'center' }, h('div', { class: 'card panel' }, eye(), h('span', { class: 'tag' }, `${ST.prologue.time}   standing by`), title(ST.prologue.title),
-    pops('lobby', ST.prologue.lines.map((t) => h('p', { class: 'lede' }, t)), 2), h('p', { class: 'ok' }, `Team ${tm.name} is registered.`), h('p', { class: 'mute' }, h('span', { class: 'blink' }, '█'), ' Waiting for the host to start the mission…'), h('h3', { class: 'mute' }, `${S.board.length} team${S.board.length === 1 ? '' : 's'} connected`), boardEl(S.board, tm.name))));
+    pops('lobby', ST.prologue.lines.map((t) => h('p', { class: 'lede' }, t)), 2), h('p', { class: 'ok' }, `Team ${tm.name} is registered.`), h('p', { class: 'mute mon-note' }, '👁 This event is monitored. Leaving the page, copying, screenshots and similar activity are logged for the host.'), h('p', { class: 'mute' }, h('span', { class: 'blink' }, '█'), ' Waiting for the host to start the mission…'), h('h3', { class: 'mute' }, `${S.board.length} team${S.board.length === 1 ? '' : 's'} connected`), boardEl(S.board, tm.name))));
   if (ev.status === 'ended') return mount(hud(), h('main', { class: 'center' }, h('div', { class: 'card panel' }, eye(), h('span', { class: 'tag' }, 'containment lost'), title('TIME'), h('p', {}, 'The event has ended. Thanks for playing!'), boardEl(S.board, tm.name))));
   /* playing */
   if (!viewKey || (viewKey !== 'final' && stOf(viewKey).status === 'locked')) viewKey = S.stations.find((s) => s.status === 'open')?.key || 'final';
@@ -198,7 +199,7 @@ function hintsView(t) {
   if (!t.hints.length) return null;
   const box = h('div', { class: 'hints' }), btn = h('button', { class: 'btn alt', type: 'button' });
   const draw = () => { const n = hintsShown[t.id] || 0; box.replaceChildren(...t.hints.slice(0, n).map((x, i) => h('div', { class: 'hint' }, `Hint ${i + 1}: ${x}`))); btn.textContent = `Request hint (${n}/${t.hints.length})`; btn.disabled = n >= t.hints.length; };
-  btn.addEventListener('click', () => { hintsShown[t.id] = (hintsShown[t.id] || 0) + 1; draw(); }); draw();
+  btn.addEventListener('click', () => { hintsShown[t.id] = (hintsShown[t.id] || 0) + 1; if (window.RogueIntegrity) window.RogueIntegrity.note('hint', { task: t.title, n: hintsShown[t.id] }); draw(); }); draw();
   return h('div', { class: 'hints' }, btn, box);
 }
 function questionView(t) {
@@ -214,9 +215,24 @@ function questionView(t) {
     } catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { btn.disabled = false; } } }, inp, btn), fb, hintsView(t));
 }
 
+/* ---------- Grade level for the coding task ---------- */
+const GRADES = [[1, 'K–2', 'Very guided: your coach does the thinking with you.'], [2, 'Grades 3–5', 'Guided: your coach tells you each step.'], [3, 'Grades 6–8', 'Harder: an extra layer, and the coach only nudges you.'], [4, 'Grades 9–12', 'Hardest: several layers and no coach. Hints only.']];
+const gradeLabel = (n) => (GRADES.find((g) => g[0] === n) || [0, ''])[1];
+const regrade = new Set();
+async function setGrade(n, t) {
+  try { regrade.delete(t.id); await api('/grade', { grade: n }); try { localStorage.removeItem('rogue_prog3_' + t.id); } catch { /* ignore */ } sfx.ok(); await refresh(true); } catch (x) { toast(x.message); }
+}
+function gradePicker(t) {
+  return h('div', { class: 'stack' }, h('p', { class: 'cap' }, '▸ Choose your level'),
+    h('p', {}, 'Pick your grade. The older you are, the harder the code is and the less help you get. Changing your level later clears your blocks.'),
+    h('div', { class: 'grades' }, GRADES.map(([n, name, desc]) => h('button', { class: 'btn alt grade', type: 'button', onclick: () => setGrade(n, t) }, h('b', {}, name), h('small', {}, desc)))),
+    hintsView(t));
+}
+
 /* ---------- The decoder lab (block coding) ---------- */
 function decoderView(t) {
   if (t.solved) return h('div', { class: 'solved' }, '✔ Message decoded');
+  if (t.needsGrade || regrade.has(t.id)) return gradePicker(t);
   const firstHelp = !localStorage.getItem('rogue_help'); try { localStorage.setItem('rogue_help', '1'); } catch { /* ignore */ }
   const key = 'rogue_prog3_' + t.id, mkId = () => Math.random().toString(36).slice(2, 9), D = O.DEFS;
   const mk = (ty) => ({ id: mkId(), t: ty, a: O.defaultArgs(ty), c: D[ty].container ? [] : undefined, e: D[ty].hasElse ? [] : undefined });
@@ -234,7 +250,7 @@ function decoderView(t) {
 
   const outEl = h('div', { class: 'term out', 'aria-live': 'polite' }), fb = h('p', { class: 'fb', role: 'status' }), meter = h('div', { class: 'meter', hidden: true }, h('i')), ws = h('div', { class: 'ws' });
   const send = h('button', { class: 'btn', type: 'button' }, 'Transmit to core');
-  const guide = Array.isArray(t.guide) ? t.guide : null, coach = h('div', { class: 'coach', 'aria-live': 'polite', hidden: !guide }), palBtns = {};
+  const help = t.help || 'full', guide = Array.isArray(t.guide) && help !== 'none' ? t.guide : null, coach = h('div', { class: 'coach', 'aria-live': 'polite', hidden: !guide }), palBtns = {};
   let showAll = false;
   /* ---- The coach: compares the player's program with the reference one and says what to do next ---- */
   const argKey = (x) => { const a = x.a || {}, lt = (v) => (String(v ?? '').toLowerCase() === 'space' ? ' ' : String(v ?? '')); return x.t === 'shift' ? String(a.n) : x.t === 'set' || x.t === 'addText' ? lt(a.v) : x.t === 'if' ? [a.k, !!a.neg, a.k === 'equals' ? lt(a.v) : '', a.k === 'multiple' ? a.n : ''].join('|') : ''; };
@@ -272,8 +288,8 @@ function decoderView(t) {
     let k = 0;
     coach.replaceChildren(h('p', { class: 'cap' }, '▸ Your coach'),
       h('p', { class: 'cnow' }, c.done ? '✔ ' + c.msg : `Step ${cur} of ${c.total}: ${c.msg}`),
-      c.fix ? h('button', { class: 'btn alt', type: 'button', onclick: c.fix }, 'Do this step for me') : null,
-      h('ol', { class: 'csteps' }, c.S.filter(isBlk).map((x) => { const n = k++, st = n < c.doneN ? 'done' : n === c.doneN && !c.done ? 'now' : 'next'; return h('li', { class: st }, h('span', {}, st === 'done' ? '✔' : st === 'now' ? '▶' : '○'), says(x)); })));
+      c.fix && help === 'full' ? h('button', { class: 'btn alt', type: 'button', onclick: c.fix }, 'Do this step for me') : null,
+      help !== 'full' ? null : h('ol', { class: 'csteps' }, c.S.filter(isBlk).map((x) => { const n = k++, st = n < c.doneN ? 'done' : n === c.doneN && !c.done ? 'now' : 'next'; return h('li', { class: st }, h('span', {}, st === 'done' ? '✔' : st === 'now' ? '▶' : '○'), says(x)); })));
   }
   const out = () => O.run(prog, t.cipher);
   function refreshOut() { outEl.textContent = out() || '(empty: your program has not added anything to the output yet)'; send.disabled = !prog.length; drawCoach(); }
@@ -335,7 +351,7 @@ function decoderView(t) {
   }
   function draw() { ws.replaceChildren(h('div', { class: 'flow' }, '▼ INTERCEPTED SIGNAL ▼'), listEl(prog), h('div', { class: 'flow' }, '▼ OUTPUT ▼')); refreshOut(); save(); }
 
-  const need = guide ? new Set([...toks(guide).filter(isBlk).map((x) => x.t), 'each', 'add']) : null;
+  const need = guide && help === 'full' ? new Set([...toks(guide).filter(isBlk).map((x) => x.t), 'each', 'add']) : null;
   const pal = h('div', { class: 'pal' });
   function drawPal() {
     const types = O.ORDER.filter((ty) => !need || showAll || need.has(ty)), cats = []; types.forEach((ty) => { if (!cats.includes(D[ty].cat)) cats.push(D[ty].cat); });
@@ -352,7 +368,8 @@ function decoderView(t) {
       fb.className = 'fb bad'; fb.textContent = `✖ SIGNATURE MISMATCH. ${r.match}% of the message is in the right place. Debug your program.`; meter.hidden = false; meter.firstChild.style.width = (r.match || 0) + '%'; sfx.bad(); void fb.offsetWidth;
     } catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { refreshOut(); } });
   draw();
-  return h('div', { class: 'stack' }, demoNote('Demo message to decode into:', t.demoAnswer),
+  const lvl = S.team && S.team.grade ? h('p', { class: 'mute lvl' }, 'Level: ', h('b', {}, gradeLabel(S.team.grade)), ' ', h('button', { class: 'link', type: 'button', onclick: () => { regrade.add(t.id); renderGame(); } }, 'Change')) : null;
+  return h('div', { class: 'stack' }, lvl, demoNote('Demo message to decode into:', t.demoAnswer),
     h('details', { class: 'help', ...(firstHelp && !guide ? { open: true } : {}) }, h('summary', {}, 'What am I doing?'), h('div', {},
       h('p', {}, 'The AI scrambled a message. You build a little program that turns it back into English.'),
       h('ul', {}, h('li', {}, 'The ', h('b', {}, 'for each character'), ' loop looks at the message one letter at a time. ', h('b', {}, 'ch'), ' is the letter it is looking at.'),
