@@ -55,12 +55,12 @@
       if (++st.s.n > LIMIT) throw STOP;
       const a = b.a || {};
       switch (b.t) {
-        case 'if': exec(test(a, st.ch, st.i) ? b.c : b.e, st, d + 1); break;
-        case 'shift': st.ch = shiftCh(st.ch, clampInt(a.n, -25, 25, 0)); break;
-        case 'mirror': st.ch = mirrorCh(st.ch); break;
-        case 'set': st.ch = lit(a.v, 1); break;
-        case 'add': st.out += st.ch; break;
-        case 'addText': st.out += lit(a.v, 8); break;
+        case 'if': { const r = test(a, st.ch, st.i); if (st.log) st.log(b, st.ch, r); exec(r ? b.c : b.e, st, d + 1); break; }
+        case 'shift': st.ch = shiftCh(st.ch, clampInt(a.n, -25, 25, 0)); if (st.log) st.log(b, st.ch); break;
+        case 'mirror': st.ch = mirrorCh(st.ch); if (st.log) st.log(b, st.ch); break;
+        case 'set': st.ch = lit(a.v, 1); if (st.log) st.log(b, st.ch); break;
+        case 'add': st.out += st.ch; if (st.log) st.log(b, st.ch); break;
+        case 'addText': st.out += lit(a.v, 8); if (st.log) st.log(b, lit(a.v, 8)); break;
         default: break; /* loops and whole-text blocks only work at the top level */
       }
     }
@@ -76,6 +76,29 @@
       }
     } catch (e) { if (e === STOP) return '⚠ Your program ran for too long. Check your loops.'; throw e; }
     return text;
+  }
+
+  /* Same as run(), but records what happened so the page can replay it slowly. Whole-text blocks give one frame each;
+     a loop gives one frame per character: { i, from, steps: [{ id, t, ch, yes }], to (what was added), out (the new text so far) }. */
+  function trace(prog, input) {
+    let text = String(input ?? '').slice(0, 300); const s = { n: 0 }, frames = [];
+    try {
+      for (const b of prog || []) {
+        if (b.t === 'each') {
+          const st = { ch: '', i: 0, out: '', s, log: null }, loop = b.id;
+          Array.from(text).forEach((c, i) => {
+            st.ch = c; st.i = i; const before = st.out.length, steps = [];
+            st.log = (blk, ch, yes) => steps.push({ id: blk.id, t: blk.t, ch, yes });
+            exec(b.c, st, 0);
+            frames.push({ kind: 'char', loop, i, from: c, steps, to: st.out.slice(before), out: st.out });
+          });
+          text = st.out;
+        } else if (b.t === 'reverse' || b.t === 'reverseWords') {
+          const to = b.t === 'reverse' ? flip(text) : flipWords(text); frames.push({ kind: 'whole', id: b.id, t: b.t, from: text, to, out: to }); text = to;
+        }
+      }
+    } catch (e) { if (e !== STOP) throw e; }
+    return { frames, text };
   }
 
   /* ---------- Scramble rules (admin side). Each has a known undo, so a cipher is always solvable. ---------- */
@@ -147,5 +170,5 @@
     let ok = 0; for (let i = 0; i < Math.min(a.length, t.length); i++) if (a[i] === t[i]) ok++;
     return Math.round((ok / n) * 100);
   }
-  return { DEFS, ORDER, COND, defaultArgs, run, RULES, parseRules, scramble, solution, pretty, fold, matchPct };
+  return { DEFS, ORDER, COND, defaultArgs, run, trace, RULES, parseRules, scramble, solution, pretty, fold, matchPct };
 });
