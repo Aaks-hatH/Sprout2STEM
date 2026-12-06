@@ -3,13 +3,15 @@
 'use strict';
 const $ = (s) => document.querySelector(s);
 const O = window.RogueOps;
+const ST = window.RogueStory || { prologue: { lines: [] }, chapters: {}, final: {}, epilogue: { lines: [] } };
+const chOf = (k) => (k === 'final' ? ST.final : ST.chapters[k]) || {};
 const h = (tag, props, ...kids) => {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
     if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
     else if (v === true) n.setAttribute(k, ''); else if (v !== false && v != null) n.setAttribute(k, v);
   }
-  kids.flat().forEach((c) => c != null && c !== false && n.append(c)); return n;
+  kids.flat(Infinity).forEach((c) => c != null && c !== false && n.append(c)); return n;
 };
 const GLYPH = { coding: '</>', science: '⚛', math: '∑', logic: '◈', fun: '★', final: '⌬' };
 const fmt = (ms) => { if (ms == null || ms < 0) ms = 0; const s = Math.floor(ms / 1000), hh = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60; return (hh ? hh + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0'); };
@@ -34,20 +36,42 @@ function beep(freqs, dur = 0.12, type = 'square') {
 }
 const sfx = { ok: () => beep([520, 780, 1040], 0.1, 'triangle'), bad: () => beep([180, 120], 0.16, 'sawtooth'), win: () => beep([523, 659, 784, 1046, 1318], 0.14, 'triangle') };
 
-/* ---------- Background: code rain ---------- */
-(() => {
-  const c = $('#rain'), x = c.getContext('2d'), size = 16, chars = '01ABCDEF<>/{}=+*;'; let w, hh, drops;
-  const resize = () => { w = c.width = innerWidth; hh = c.height = innerHeight; drops = Array.from({ length: Math.ceil(w / size) }, () => Math.random() * hh / size); };
-  resize(); addEventListener('resize', resize);
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  setInterval(() => { x.fillStyle = 'rgba(4,7,10,.12)'; x.fillRect(0, 0, w, hh); x.font = size + 'px monospace';
-    drops.forEach((d, i) => { x.fillStyle = Math.random() > 0.97 ? '#fff' : 'rgba(61,255,138,.55)'; x.fillText(chars[Math.random() * chars.length | 0], i * size, d * size); if (d * size > hh && Math.random() > 0.975) drops[i] = 0; drops[i]++; }); }, 60);
-})();
+
+/* ---------- Story: lines that pop up one at a time, chapter scenes, the timeline ---------- */
+const played = new Set();
+const sentences = (t) => (String(t || '').match(/[^.!?…]+[.!?…]+["')\]]*\s*|[^.!?…]+$/g) || []).map((x) => x.trim()).filter(Boolean);
+/* Give each node a staggered pop-in delay. Each key only animates once, so re-renders never replay a scene. */
+const pops = (key, nodes, from = 0) => { const fresh = !played.has(key); played.add(key); nodes.filter(Boolean).forEach((n, i) => { if (fresh) { n.classList.add('pop'); n.style.setProperty('--i', String(from + i)); } }); return nodes; };
+const seenKey = () => 'rogue_seen:' + (localStorage.getItem('rogue_code') || '') + ':' + (S && S.team ? S.team.name : '');
+const seen = () => { try { return JSON.parse(localStorage.getItem(seenKey())) || []; } catch { return []; } };
+const markSeen = (k) => { try { localStorage.setItem(seenKey(), JSON.stringify([...new Set([...seen(), k])])); } catch { /* ignore */ } };
+function cinema(key, ch) {
+  const lines = (ch.scene || []).map((t) => h('p', { class: 'cl' }, t));
+  const begin = h('button', { class: 'btn', type: 'button', hidden: true }, ch.cta || 'Begin'), skip = h('button', { class: 'link skip', type: 'button' }, 'Skip');
+  const ov = h('div', { class: `overlay cine c-${key === 'final' ? 'logic' : key}`, role: 'dialog', 'aria-label': ch.title || 'Scene' }, h('i', { class: 'bar top' }), h('i', { class: 'bar bot' }),
+    h('div', { class: 'scene' }, h('p', { class: 'stamp' }, `${ch.time || ''}   ${ch.where || ''}`), h('h2', { class: 'ctitle' }, ch.title || ''), h('div', { class: 'cls' }, lines), h('div', { class: 'cta' }, begin)), skip);
+  document.body.append(ov); document.body.classList.add('cine');
+  let i = 0, timer;
+  const finish = () => { begin.hidden = false; skip.hidden = true; begin.focus(); };
+  const next = () => { if (i > 0) lines[i - 1].classList.add('old'); if (i < lines.length) { lines[i++].classList.add('on'); timer = setTimeout(next, 1900); } else finish(); };
+  const all = () => { clearTimeout(timer); lines.forEach((l) => l.classList.add('on', 'old')); i = lines.length; finish(); };
+  const close = () => { clearTimeout(timer); document.body.classList.remove('cine'); ov.classList.add('out'); setTimeout(() => ov.remove(), 650); };
+  begin.addEventListener('click', () => { sfx.ok(); close(); }); skip.addEventListener('click', close);
+  ov.addEventListener('click', (e) => { if (!e.target.closest('button') && i < lines.length) all(); });
+  timer = setTimeout(next, 2800);
+}
+/* Play a sector's opening scene the first time a team reaches it. */
+function maybeChapter() {
+  if (!S || !S.team || S.event.status !== 'live' || S.team.finishedAt || document.querySelector('.overlay')) return;
+  const open = S.stations.find((x) => x.status === 'open'), key = open ? open.key : S.team.allDone ? 'final' : null;
+  if (!key || seen().includes(key) || !chOf(key).scene) return;
+  markSeen(key); cinema(key, chOf(key));
+}
 
 /* ---------- Shared bits ---------- */
 const eye = () => { const d = document.createElement('div'); d.innerHTML = '<svg class="eye" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="60" r="55" fill="none" stroke="#ff3860" stroke-width="2" stroke-dasharray="6 10"/><path d="M8 60 Q60 8 112 60 Q60 112 8 60Z" fill="#12060a" stroke="#ff3860" stroke-width="3"/><g class="iris"><circle cx="60" cy="60" r="22" fill="#ff3860"/><circle cx="60" cy="60" r="9" fill="#12060a"/><circle cx="67" cy="53" r="4" fill="#fff" opacity=".8"/></g></svg>'; return d.firstChild; };
 const title = (t) => h('h1', { class: 'glitch', 'data-t': t }, t);
-const mount = (...kids) => { $('#app').replaceChildren(...kids.flat().filter(Boolean)); window.scrollTo(0, 0); };
+const mount = (...kids) => { $('#app').replaceChildren(...kids.flat(Infinity).filter(Boolean)); };
 const muteBtn = () => h('button', { class: 'chip', type: 'button', 'aria-label': 'Toggle sound', onclick: (e) => { const m = localStorage.getItem('rogue_mute') === '1'; localStorage.setItem('rogue_mute', m ? '0' : '1'); e.currentTarget.textContent = m ? '🔊' : '🔇'; } }, localStorage.getItem('rogue_mute') === '1' ? '🔇' : '🔊');
 function boardEl(rows, me) {
   return h('ol', { class: 'lb', id: 'lb' }, rows.length ? rows.map((r, i) => h('li', { class: r.name === me ? 'me' : '' }, h('b', {}, String(i + 1)), h('span', {}, r.name + (r.finished ? ' ✔' : '')), h('em', {}, r.finished ? fmt(r.elapsed) : `${r.stations}/5`))) : h('li', { class: 'mute' }, h('span'), h('span', {}, 'No teams yet')));
@@ -63,13 +87,6 @@ function scramble(el, word) {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&@'; let i = 0;
   const t = setInterval(() => { el.textContent = [...word].map((c, k) => (k < i / 3 ? c : chars[Math.random() * chars.length | 0])).join(''); if (i++ > word.length * 3 + 3) { clearInterval(t); el.textContent = word; } }, 45);
 }
-function confetti() {
-  const c = h('canvas', { id: 'conf' }); document.body.append(c); const x = c.getContext('2d'); c.width = innerWidth; c.height = innerHeight;
-  const ps = Array.from({ length: 160 }, () => ({ x: Math.random() * c.width, y: -Math.random() * c.height, v: 2 + Math.random() * 4, s: 4 + Math.random() * 6, r: Math.random() * 6, col: ['#3dff8a', '#35e0ff', '#a98bff', '#ffb938', '#ff6ad5'][Math.random() * 5 | 0] }));
-  let f = 0; (function frame() { x.clearRect(0, 0, c.width, c.height); ps.forEach((p) => { p.y += p.v; p.r += 0.1; x.fillStyle = p.col; x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * 0.5); x.restore(); });
-    if (++f < 400) requestAnimationFrame(frame); else c.remove(); })();
-}
-
 /* ---------- Join ---------- */
 function renderJoin(code = '') {
   spectate = ''; const err = h('p', { class: 'err', role: 'alert' });
@@ -77,7 +94,7 @@ function renderJoin(code = '') {
   const teamIn = h('input', { class: 'in', id: 'team', placeholder: 'The Debuggers', maxlength: 30, autocomplete: 'off', required: true });
   const go = h('button', { class: 'btn', type: 'submit' }, 'Breach the system');
   mount(h('main', { class: 'center' }, h('div', { class: 'card panel' }, eye(), h('span', { class: 'tag' }, '⚠ containment breach detected'), title('ROGUE AI'),
-    h('p', { class: 'mute' }, 'The facility AI has locked every door. Five sectors. Five fragments. One way out.'),
+    pops('join', ['The facility AI has locked every door.', 'Five sectors. Five fragments.', 'One way out.'].map((t) => h('p', { class: 'lede' }, t)), 2.4),
     h('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; go.disabled = true;
       try { const d = await api('/join', { code: codeIn.value, team: teamIn.value }); token = d.token; localStorage.setItem('rogue_team', token); localStorage.setItem('rogue_code', d.code); sfx.ok(); await refresh(true); }
       catch (x) { err.textContent = x.message; sfx.bad(); } finally { go.disabled = false; } } },
@@ -114,36 +131,52 @@ const stOf = (k) => S.stations.find((s) => s.key === k);
 function renderGame() {
   const ev = S.event, tm = S.team;
   if (tm.finishedAt) return renderVictory();
-  if (ev.status === 'lobby') return mount(hud(), h('main', { class: 'center' }, h('div', { class: 'card panel' }, eye(), h('span', { class: 'tag' }, 'standby'), title('STAND BY'),
-    h('p', {}, ev.intro), h('p', { class: 'ok' }, `Team ${tm.name} is registered.`), h('p', { class: 'mute' }, h('span', { class: 'blink' }, '█'), ' Waiting for the host to launch the mission…'), h('h3', { class: 'mute' }, `${S.board.length} team${S.board.length === 1 ? '' : 's'} connected`), boardEl(S.board, tm.name))));
+  if (ev.status === 'lobby') return mount(hud(), h('main', { class: 'center' }, h('div', { class: 'card panel' }, eye(), h('span', { class: 'tag' }, `${ST.prologue.time}   standing by`), title(ST.prologue.title),
+    pops('lobby', ST.prologue.lines.map((t) => h('p', { class: 'lede' }, t)), 2), h('p', { class: 'ok' }, `Team ${tm.name} is registered.`), h('p', { class: 'mute' }, h('span', { class: 'blink' }, '█'), ' Waiting for the host to start the mission…'), h('h3', { class: 'mute' }, `${S.board.length} team${S.board.length === 1 ? '' : 's'} connected`), boardEl(S.board, tm.name))));
   if (ev.status === 'ended') return mount(hud(), h('main', { class: 'center' }, h('div', { class: 'card panel' }, eye(), h('span', { class: 'tag' }, 'containment lost'), title('TIME'), h('p', {}, 'The event has ended. Thanks for playing!'), boardEl(S.board, tm.name))));
   /* playing */
   if (!viewKey || (viewKey !== 'final' && stOf(viewKey).status === 'locked')) viewKey = S.stations.find((s) => s.status === 'open')?.key || 'final';
   const nodes = [...S.stations.map((s) => ({ key: s.key, label: s.name, status: s.status })), { key: 'final', label: 'Override', status: tm.allDone ? 'open' : 'locked' }];
-  const track = h('nav', { class: 'track', 'aria-label': 'Sectors' }, nodes.map((n, i) => [i ? h('span', { class: 'link-bar' + (nodes[i - 1].status === 'done' ? ' on' : '') }) : null,
-    h('button', { class: `node c-${n.key === 'final' ? 'logic' : n.key} ${n.status}${viewKey === n.key ? ' view' : ''}`, type: 'button', 'aria-label': `${n.label}: ${n.status}`, onclick: () => { if (n.status === 'locked') { toast('Locked. Finish the previous sector first.'); sfx.bad(); return; } viewKey = n.key; renderGame(); } },
-      h('span', { class: 'dot' }, n.status === 'locked' ? '🔒' : GLYPH[n.key]), h('small', {}, n.label))]));
+  const track = h('nav', { class: 'track', 'aria-label': 'Timeline' }, nodes.map((n, i) => [i ? h('span', { class: 'link-bar' + (nodes[i - 1].status === 'done' ? ' on' : '') }) : null,
+    h('button', { class: `node c-${n.key === 'final' ? 'logic' : n.key} ${n.status}${viewKey === n.key ? ' view' : ''}`, type: 'button', 'aria-label': `${n.label}: ${n.status}`, onclick: () => { if (n.status === 'locked') { toast('Sealed. Finish the previous sector first.'); sfx.bad(); return; } viewKey = n.key; renderGame(); } },
+      h('span', { class: 'dot' }, n.status === 'locked' ? '' : GLYPH[n.key]), h('span', { class: 'nt' }, n.status === 'locked' ? '██:██:██' : chOf(n.key).time || ''), h('span', { class: 'nn' }, n.status === 'locked' ? 'Sealed' : chOf(n.key).title || n.label))]));
   const slots = h('footer', { class: 'slots' }, S.stations.map((s) => h('div', { class: `slot c-${s.key}${s.word ? ' got' : ''}` }, h('small', {}, s.name), s.word || '▮▮▮▮▮')));
-  mount(hud(), track, h('div', { class: 'main' }, h('section', { class: 'stage' }, stage()), h('aside', { class: 'side' }, h('div', { class: 'panel' }, h('h3', {}, 'Live board'), boardEl(S.board, tm.name)))), slots);
+  mount(hud(), track, h('div', { class: 'main' }, h('section', { class: 'stage' }, stage()), h('aside', { class: 'side' }, h('div', { class: 'panel' }, h('h3', {}, 'Incident log'), logEl()), h('div', { class: 'panel' }, h('h3', {}, 'Live board'), boardEl(S.board, tm.name)))), slots);
+  maybeChapter();
   tick();
+}
+function logEl() {
+  const tm = S.team, rows = [{ time: ST.prologue.time, title: ST.prologue.title, text: ST.prologue.entry, st: 'done' }];
+  S.stations.forEach((x) => { const c = chOf(x.key); rows.push({ time: c.time, title: c.title || x.name, text: x.status === 'done' ? c.epitaph : c.entry, st: x.status }); });
+  rows.push({ time: ST.final.time, title: ST.final.title, text: ST.final.entry, st: tm.allDone ? 'open' : 'locked' });
+  return h('ol', { class: 'log' }, rows.map((r) => h('li', { class: `lg ${r.st}` }, h('span', { class: 'lt' }, r.st === 'locked' ? '██:██:██' : r.time),
+    r.st === 'locked' ? h('span', { class: 'redact', 'aria-label': 'Sealed entry' }, '▮▮▮▮ ▮▮▮▮▮▮▮▮ ▮▮▮') : [h('b', {}, r.title), h('p', {}, r.text)])));
 }
 function hud() { return h('header', { class: 'hud' }, h('span', { class: 'brand' }, h('i'), 'ROGUE//AI'), h('span', { class: 'grow' }), h('span', { class: 'chip' }, 'TEAM ', h('b', {}, S.team.name)), h('span', { id: 'timer', title: 'Mission time' }), muteBtn()); }
 
 /* ---------- Stage ---------- */
 function stage() {
   if (viewKey === 'final') return [finalView()];
-  const st = stOf(viewKey), head = h('div', { class: `stage-h c-${st.key}` }, h('h2', {}, `${GLYPH[st.key]} ${st.name}`), h('span', {}, st.sector));
-  if (st.status === 'done') return [head, h('div', { class: `panel c-${st.key}` }, h('p', { class: 'ok' }, '✔ Sector restored.'), h('p', {}, 'Fragment recovered:'), h('div', { class: 'word' }, st.word || '—'))];
+  const st = stOf(viewKey), ch = chOf(st.key);
+  const head = h('header', { class: `stage-h c-${st.key}` }, h('p', { class: 'stamp' }, `${ch.time || ''}   ${st.sector}`), h('h2', {}, ch.title || st.name), h('p', { class: 'sub' }, `${GLYPH[st.key]} ${st.name}${st.total ? `   ${st.solved}/${st.total} solved` : ''}`));
+  if (st.status === 'done') return [head, h('div', { class: `panel c-${st.key}` }, h('p', { class: 'story' }, ch.epitaph || ''), h('p', { class: 'ok' }, '✔ Sector restored.'), h('p', {}, 'Fragment recovered:'), h('div', { class: 'word' }, st.word || '—'))];
   if (!st.total) return [head, h('div', { class: 'panel' }, h('h3', {}, 'Sector offline'), h('p', { class: 'mute' }, 'This challenge has not been loaded yet. Tell a host!'))];
   const tasks = st.tasks; if (!tasks.length) return [head, h('p', { class: 'mute' }, 'Loading…')];
   if (taskIdx[st.key] == null || !tasks[taskIdx[st.key]]) taskIdx[st.key] = Math.max(0, tasks.findIndex((t) => !t.solved));
-  const t = tasks[taskIdx[st.key]];
-  return [head, tasks.length > 1 ? h('div', { class: `tabs c-${st.key}` }, tasks.map((x, i) => h('button', { type: 'button', 'aria-pressed': i === taskIdx[st.key], onclick: () => { taskIdx[st.key] = i; renderGame(); } }, `${x.solved ? '✔ ' : ''}Task ${i + 1}`))) : null,
-    h('div', { class: `panel c-${st.key}` }, h('h3', {}, t.title), t.story ? h('p', { class: 'story' }, t.story) : null, t.type === 'decoder' ? decoderView(t) : questionView(t))];
+  const t = tasks[taskIdx[st.key]], beats = ch.beats || [], beat = beats.length ? beats[taskIdx[st.key] % beats.length] : '';
+  const beatEl = beat ? h('p', { class: 'beat' }, beat) : null, storyEl = t.story ? h('div', { class: 'story' }, sentences(t.story).map((x) => h('p', {}, x))) : null;
+  const panel = h('div', { class: `panel c-${st.key}` }, h('h3', {}, t.title), t.type === 'decoder' ? decoderView(t) : questionView(t));
+  /* the beat, then the briefing one sentence at a time, then the task itself */
+  let n = 0;
+  if (beatEl) { pops('b:' + t.id, [beatEl], n); n += 1; }
+  if (storyEl) { pops('s:' + t.id, [...storyEl.children], n); n += storyEl.children.length; }
+  pops('p:' + t.id, [panel], n);
+  return [head, tasks.length > 1 ? h('div', { class: `tabs c-${st.key}` }, tasks.map((x, i) => h('button', { type: 'button', 'aria-pressed': i === taskIdx[st.key], onclick: () => { taskIdx[st.key] = i; renderGame(); } }, `${x.solved ? '✔ ' : ''}Task ${i + 1}`))) : null, beatEl, storyEl, panel];
 }
 async function afterCorrect(res) {
-  sfx.ok(); viewKey = null; await refresh(true);
-  if (res.stationDone) showReveal(res.station, res.word);
+  sfx.ok(); viewKey = null;
+  if (res.stationDone) showReveal(res.station, res.word); /* the fragment first; the next scene plays when it is closed */
+  await refresh(true);
 }
 function hintsView(t) {
   if (!t.hints.length) return null;
@@ -165,6 +198,7 @@ function questionView(t) {
 /* ---------- The decoder lab (block coding) ---------- */
 function decoderView(t) {
   if (t.solved) return h('div', { class: 'solved' }, '✔ Message decoded');
+  const firstHelp = !localStorage.getItem('rogue_help'); try { localStorage.setItem('rogue_help', '1'); } catch { /* ignore */ }
   const key = 'rogue_prog2_' + t.id, mkId = () => Math.random().toString(36).slice(2, 9), D = O.DEFS;
   const mk = (ty) => ({ id: mkId(), t: ty, a: O.defaultArgs(ty), c: D[ty].container ? [] : undefined, e: D[ty].hasElse ? [] : undefined });
   const clean = (arr, depth = 0) => (Array.isArray(arr) && depth < 5 ? arr : []).filter((b) => b && D[b.t]).slice(0, 80).map((b) => ({ id: mkId(), t: b.t, a: { ...O.defaultArgs(b.t), ...(b.a || {}) }, c: D[b.t].container ? clean(b.c, depth + 1) : undefined, e: D[b.t].hasElse ? clean(b.e, depth + 1) : undefined }));
@@ -239,7 +273,7 @@ function decoderView(t) {
   function draw() { ws.replaceChildren(h('div', { class: 'flow' }, '▼ INTERCEPTED SIGNAL ▼'), listEl(prog), h('div', { class: 'flow' }, '▼ OUTPUT ▼')); refreshOut(); save(); }
 
   const cats = []; O.ORDER.forEach((ty) => { const c = D[ty].cat; if (!cats.includes(c)) cats.push(c); });
-  const pal = h('div', { class: 'pal' }, cats.map((c) => [h('p', { class: 'cap pc' }, c), O.ORDER.filter((ty) => D[ty].cat === c).map((ty) => { const b = h('button', { type: 'button', class: 't-' + ty, draggable: true, title: D[ty].desc }, D[ty].label, h('small', {}, D[ty].desc));
+  const pal = h('div', { class: 'pal' }, cats.map((c) => [h('p', { class: 'cap pc' }, c), O.ORDER.filter((ty) => D[ty].cat === c).map((ty) => { const b = h('button', { type: 'button', class: 't-' + ty, draggable: 'true', title: D[ty].desc }, D[ty].label, h('small', {}, D[ty].desc));
     b.addEventListener('click', () => add(ty)); b.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', JSON.stringify({ pal: ty })); e.dataTransfer.effectAllowed = 'copy'; }); return b; })]));
   send.addEventListener('click', async () => {
     send.disabled = true; fb.className = 'fb'; fb.textContent = 'Transmitting…';
@@ -249,7 +283,7 @@ function decoderView(t) {
     } catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { refreshOut(); } });
   draw();
   return h('div', { class: 'stack' },
-    h('details', { class: 'help' }, h('summary', {}, 'How the decoder works (read this first)'), h('div', {},
+    h('details', { class: 'help', ...(firstHelp ? { open: true } : {}) }, h('summary', {}, 'How the decoder works (read this first)'), h('div', {},
       h('p', {}, 'You are writing a tiny program. A ', h('b', {}, 'for each character'), ' loop walks through the text one character at a time and builds a brand new text.'),
       h('ul', {}, h('li', {}, h('b', {}, 'ch'), ' is the current character. ', h('b', {}, 'i'), ' is its position, counting from 0.'), h('li', {}, 'Blocks run top to bottom. ', h('b', {}, 'if'), ' blocks choose what to do with ch.'), h('li', {}, 'A character only survives if you ', h('b', {}, 'add ch to output'), '.'), h('li', {}, 'Blocks on the top level (outside loops) run in order too, and each loop replaces the text with its output.'), h('li', {}, 'You can use more than one loop. The AI scrambled in several passes, so you will probably need to undo them in reverse.')))),
     h('div', {}, h('p', { class: 'cap' }, '▸ Intercepted signal (scrambled by the rogue AI)'), h('div', { class: 'term cipher' }, t.cipher)),
@@ -270,15 +304,14 @@ function finalView() {
 }
 function showReveal(key, word) {
   const w = h('div', { class: 'word' }, ' '), ov = h('div', { class: `overlay c-${key}`, role: 'dialog', 'aria-label': 'Fragment recovered' },
-    h('div', { class: 'reveal panel' }, h('span', { class: 'tag' }, 'sector restored'), h('h2', {}, 'Fragment recovered'), w, h('p', { class: 'mute' }, 'Remember this word. You will need all five at the end.'), h('button', { class: 'btn', type: 'button', onclick: () => ov.remove() }, 'Continue')));
+    h('div', { class: 'reveal panel' }, h('span', { class: 'tag' }, 'sector restored'), h('h2', {}, 'Fragment recovered'), w, h('p', { class: 'mute' }, 'Remember this word. You will need all five at the end.'), h('button', { class: 'btn', type: 'button', onclick: () => { ov.remove(); maybeChapter(); } }, 'Continue')));
   document.body.append(ov); scramble(w, word || '—'); sfx.win(); ov.querySelector('button').focus();
 }
 function renderVictory() {
-  const tm = S.team; mount(hud(), h('main', { class: 'center' }, h('div', { class: 'card panel vict' }, eye(), h('span', { class: 'tag ok' }, 'override accepted'), title('YOU WIN'), h('p', {}, tm.winMessage), h('p', { class: 'mute' }, 'Your time'), h('div', { class: 'big-time' }, fmt(tm.elapsed)),
-    h('h3', {}, 'Final board'), boardEl(S.board, tm.name))));
-  if (!renderVictory.done) { renderVictory.done = true; confetti(); sfx.win(); }
+  const tm = S.team; mount(hud(), h('main', { class: 'center' }, h('div', { class: 'card panel vict' }, eye(), h('span', { class: 'tag' }, `${ST.epilogue.time}   override accepted`), title(ST.epilogue.title),
+    pops('epilogue', ST.epilogue.lines.map((t) => h('p', { class: 'lede' }, t)), 2), pops('epilogue2', [h('p', { class: 'lede' }, tm.winMessage), h('p', { class: 'mute' }, 'Your time'), h('div', { class: 'big-time' }, fmt(tm.elapsed)), h('h3', {}, 'Final board'), boardEl(S.board, tm.name)], ST.epilogue.lines.length + 2))));
+  if (!renderVictory.done) { renderVictory.done = true; sfx.win(); }
 }
-
 /* ---------- Boot ---------- */
 const watch = (location.hash.match(/watch=([A-Za-z0-9]+)/) || [])[1];
 if (watch) startSpectate(watch);
