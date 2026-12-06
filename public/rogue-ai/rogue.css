@@ -230,3 +230,13 @@ body.cine .pop{animation-play-state:paused}
 .grade{display:flex;flex-direction:column;align-items:flex-start;gap:.25rem;text-align:left;padding:.8rem 1rem}
 .grade small{opacity:.8;font-weight:400}
 .lvl{margin:0 0 .4rem}
+
+/* Math widgets: Growth Lab and Seed Vault */
+.grow-plot{border:1px solid var(--line);background:#030404;padding:.5rem}.grow-plot svg{width:100%;height:auto;display:block;max-width:640px}
+.sliders{display:grid;gap:.8rem}.sl{display:grid;grid-template-columns:12rem 1fr 3rem;gap:.8rem;align-items:center}
+.sl input[type=range]{width:100%;accent-color:var(--g);min-height:32px}.sl b{font:600 1.2rem var(--mono);color:var(--a);text-align:center}
+.dials{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:.8rem}
+.dial{border:1px solid var(--line);background:#000;padding:.8rem .9rem;display:grid;gap:.55rem;align-content:start}.dial.okd{border-color:var(--g)}
+.dial .eq{font:500 1.2rem var(--mono);color:var(--tx)}.dial .val{display:flex;align-items:center;gap:.6rem}
+.dial .val b{min-width:2.6ch;text-align:center;font:600 1.7rem var(--mono);color:var(--a)}
+@media(max-width:560px){.sl{grid-template-columns:1fr 3rem}.sl label{grid-column:1/-1}}
