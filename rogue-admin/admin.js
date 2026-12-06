@@ -96,12 +96,23 @@ async function renderRun() {
   const e = cur, pane = $('#pane'), link = `${location.origin}/rogue-ai/?code=${e.code}`, watch = `${location.origin}/rogue-ai/#watch=${e.code}`;
   const ctl = async (action, msg) => { if (msg && !confirm(msg)) return; try { await api(`/events/${e.id}/control`, { method: 'POST', body: { action } }); await open(e.id); } catch (x) { fail(x); } };
   const b = (label, cls, fn) => el('button', { class: 'btn btn--sm ' + cls, type: 'button', onclick: fn }, label);
+  /* Demo link: lets internal testers play the whole game any time, without joining the live event or showing on the board */
+  const demoUrl = (k) => `${location.origin}/rogue-ai/?demo=${k}`, demoBox = el('section', { class: 'panel' });
+  const demo = async (action, msg) => { if (msg && !confirm(msg)) return; try { const r = await api(`/events/${e.id}/demo`, { method: 'POST', body: { action } }); e.demoKey = r.demoKey; drawDemo(); } catch (x) { fail(x); } };
+  const drawDemo = () => { const k = e.demoKey, url = k ? demoUrl(k) : '', box = el('input', { type: 'text', readonly: true, 'aria-label': 'Demo link', onfocus: (ev) => ev.target.select() }); box.value = url;
+    demoBox.replaceChildren(el('h3', {}, 'Demo link for your team'),
+      el('p', { class: 'hint' }, 'Anyone with this link can play the whole game at any time, even before the event starts. Each visit is a private sandbox: it does not appear on the live board or in Teams. Testers get buttons to skip sectors, show answers and restart.'),
+      ...(k ? [box, el('div', { class: 'bar' }, b('Copy demo link', '', () => copy(url)), b('Open it', 'btn--ghost', () => window.open(url, '_blank', 'noopener')),
+        b('Make a new link', 'btn--ghost', () => demo('new', 'Make a new link? The old link and any open demo sessions will stop working.')), b('Turn off', 'btn--ghost btn--danger', () => demo('off', 'Turn the demo link off? It and any open demo sessions will stop working.')))]
+        : [el('div', { class: 'bar' }, b('Create demo link', '', () => demo('on')))])); };
+  drawDemo();
   pane.replaceChildren(el('section', { class: 'panel' },
     el('div', { class: 'live' }, el('span', { class: 'dot ' + e.status }), el('b', {}, e.status === 'live' ? 'LIVE' : e.status === 'ended' ? 'ENDED' : 'WAITING ROOM'), el('span', { class: 'grow' }), el('span', { class: 'code' }, e.code)),
     el('p', { class: 'hint' }, e.status === 'lobby' ? 'Teams can join now and will see a waiting screen. Press Start when you are ready; the clock begins then.' : e.status === 'live' ? 'The clock is running. Teams can submit answers.' : 'Submissions are closed. Teams can still see the board.'),
     el('div', { class: 'bar' }, e.status !== 'live' ? b(e.status === 'ended' ? 'Resume' : '▶ Start event', '', () => ctl('start')) : b('■ End event', 'btn--danger btn--ghost', () => ctl('end', 'End the event for everyone?')),
       b('Back to waiting room', 'btn--ghost', () => ctl('lobby', 'Reset the clock and go back to the waiting room? Team progress is kept.')), b('Remove all teams', 'btn--ghost btn--danger', () => ctl('wipe', 'Remove every team and their progress?'))),
     el('div', { class: 'bar' }, b('Copy player link', 'btn--ghost', () => copy(link)), b('Copy spectator link (projector)', 'btn--ghost', () => copy(watch)))),
+    demoBox,
     el('section', { class: 'panel', id: 'teams' }, el('h3', {}, 'Teams'), el('p', { class: 'hint' }, 'Loading…')));
   const draw = async () => {
     let rows; try { rows = await api(`/events/${e.id}/teams`); } catch { return; } const box = $('#teams'); if (!box) return;
@@ -131,7 +142,7 @@ async function renderTasks() {
   $('#pane').replaceChildren(...meta.stations.map((s, i) => {
     const list = tasks.filter((t) => t.station === s.key);
     return el('section', { class: 'sta' }, el('h3', {}, `${i + 1}. ${s.name}`, el('small', {}, `${s.sector} · word: ${cur.words?.[s.key] || '(not set)'}`), el('span', { class: 'grow' }), el('button', { class: 'btn btn--sm', type: 'button', onclick: () => taskDialog(null, s.key) }, '+ Add task')),
-      list.length ? list.map((t, j) => el('div', { class: 'trow' }, el('div', { class: 'main' }, el('b', {}, t.title), badge(t.type === 'decoder' ? 'Coding decoder' : 'Question', t.type === 'decoder' ? 'ok' : 'warn'),
+      list.length ? list.map((t, j) => el('div', { class: 'trow' }, el('div', { class: 'main' }, el('b', {}, t.title), badge(t.type === 'decoder' ? 'Coding decoder' : t.widget ? 'Question + ' + t.widget : 'Question', t.type === 'decoder' ? 'ok' : 'warn'),
         el('small', {}, t.type === 'question' ? `Answer (${t.validation.mode}): ${t.validation.answers.join(' | ')}` : `Secret: ${t.plaintext.slice(0, 80)}${t.plaintext.length > 80 ? '…' : ''}`)),
         el('div', { class: 'btns' }, el('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Move up', disabled: j === 0, onclick: () => moveTask(t, 'up') }, '▲'), el('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Move down', disabled: j === list.length - 1, onclick: () => moveTask(t, 'down') }, '▼'),
           el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => taskDialog(t) }, 'Edit'),
@@ -149,7 +160,8 @@ function taskDialog(t, station) {
       const prompt = area(t?.prompt, 'The exact question players answer.'), mode = select([['text', 'Text (ignore case, spaces and punctuation)'], ['exact', 'Exact match (case sensitive)'], ['number', 'Number (with tolerance)'], ['contains', 'Contains the phrase'], ['regex', 'Regular expression']], t?.validation?.mode || 'text');
       const ans = area((t?.validation?.answers || []).join('\n'), 'One accepted answer per line'), tol = el('input', { type: 'number', min: 0, step: 'any' }); tol.value = t?.validation?.tolerance || 0;
       const testIn = text('', 200), testOut = el('span', {}), testBtn = el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: async () => { try { const r = await api('/test-answer', { method: 'POST', body: { validation: vals().validation, input: testIn.value } }); testOut.className = r.correct ? 'ok-t' : 'bad-t'; testOut.textContent = r.correct ? '✔ accepted' : '✖ rejected'; } catch (x) { testOut.className = 'bad-t'; testOut.textContent = x.message; } } }, 'Test');
-      const q = el('div', { class: 'tool' }, field('Question', prompt), field('How to check', mode), field('Accepted answers', ans, 'Add every spelling you want to accept.'), field('Tolerance (number mode only)', tol), el('div', { class: 'bar' }, testIn, testBtn, testOut));
+      const wd = select([['', 'None (plain question)'], ['dna', 'DNA lab bench (Science)'], ['logic', 'Truth Gates puzzles (Logic). Answer: D-RS-YRBG'], ['echo', 'Echo memory game (Fun). Answer: BYRGRBYG']], t?.widget || '');
+      const q = el('div', { class: 'tool' }, field('Question', prompt), field('Interactive widget', wd, 'Shows a helper or game above the answer box. Players still type or submit the answer, and the server checks it. The built-in logic and echo widgets only work with the answer shown here.'), field('How to check', mode), field('Accepted answers', ans, 'Add every spelling you want to accept.'), field('Tolerance (number mode only)', tol), el('div', { class: 'bar' }, testIn, testBtn, testOut));
       testIn.setAttribute('placeholder', 'Try an answer…'); testIn.setAttribute('aria-label', 'Try an answer');
       /* decoder group */
       const plain = area(t?.plaintext, 'The full secret message players must decode. The checker compares their whole output to this.'), steps = area(t?.steps || 'shift 3', 'One scramble step per line');
@@ -160,7 +172,7 @@ function taskDialog(t, station) {
         el('p', { class: 'steps' }, 'One step per line: ', ...Object.values(meta.rules).map((h) => el('code', {}, h + ' · ')), ' Players write a block program (loops, if/else) that undoes them. Preview shows the solution.'), pbtn, prev);
       const toggle = () => { q.hidden = ty.value !== 'question'; d.hidden = ty.value !== 'decoder'; }; ty.addEventListener('change', toggle); toggle();
       f.replaceChildren(el('div', { class: 'grid2' }, field('Station', st), field('Type', ty)), field('Title', ti), field('Story / briefing', story), q, d, field('Hints', hints));
-      const vals = () => ({ station: st.value, type: ty.value, title: ti.value, story: story.value, hints: hints.value.split('\n'), prompt: prompt.value, validation: { mode: mode.value, answers: ans.value.split('\n'), tolerance: tol.value }, plaintext: plain.value, steps: steps.value, assist: assist.checked });
+      const vals = () => ({ station: st.value, type: ty.value, title: ti.value, story: story.value, hints: hints.value.split('\n'), prompt: prompt.value, widget: wd.value, validation: { mode: mode.value, answers: ans.value.split('\n'), tolerance: tol.value }, plaintext: plain.value, steps: steps.value, assist: assist.checked });
       return vals; },
     onSubmit: async (body) => { if (t) await api('/tasks/' + t.id, { method: 'PUT', body }); else await api(`/events/${cur.id}/tasks`, { method: 'POST', body }); toast('Saved.'); tab = 'tasks'; await open(cur.id, 'tasks'); } });
 }
