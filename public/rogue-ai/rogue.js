@@ -152,7 +152,23 @@ function logEl() {
   return h('ol', { class: 'log' }, rows.map((r) => h('li', { class: `lg ${r.st}` }, h('span', { class: 'lt' }, r.st === 'locked' ? '██:██:██' : r.time),
     r.st === 'locked' ? h('span', { class: 'redact', 'aria-label': 'Sealed entry' }, '▮▮▮▮ ▮▮▮▮▮▮▮▮ ▮▮▮') : [h('b', {}, r.title), h('p', {}, r.text)])));
 }
-function hud() { return h('header', { class: 'hud' }, h('span', { class: 'brand' }, h('i'), 'ROGUE//AI'), h('span', { class: 'grow' }), h('span', { class: 'chip' }, 'TEAM ', h('b', {}, S.team.name)), h('span', { id: 'timer', title: 'Mission time' }), muteBtn()); }
+function hud() { return [h('header', { class: 'hud' }, h('span', { class: 'brand' }, h('i'), 'ROGUE//AI'), h('span', { class: 'grow' }), h('span', { class: 'chip' }, 'TEAM ', h('b', {}, S.team.name)), h('span', { id: 'timer', title: 'Mission time' }), muteBtn()), demoBar()]; }
+
+/* ---------- Demo mode (internal testers, opened from the admin's demo link) ---------- */
+let showAns = localStorage.getItem('rogue_demo_ans') === '1';
+function leaveDemo() { ['rogue_team', 'rogue_demo_tok', 'rogue_demo_key'].forEach((k) => localStorage.removeItem(k)); location.href = '/rogue-ai/'; }
+function demoBar() {
+  if (!S || !S.team || !S.team.demo) return null;
+  const run = (fn) => async () => { try { await fn(); } catch (x) { toast(x.message); } };
+  const wipeLocal = () => { Object.keys(localStorage).filter((k) => /^rogue_(w_|prog3_)/.test(k)).forEach((k) => localStorage.removeItem(k)); localStorage.removeItem(seenKey()); Object.keys(taskIdx).forEach((k) => delete taskIdx[k]); Object.keys(hintsShown).forEach((k) => delete hintsShown[k]); };
+  return h('div', { class: 'demobar', role: 'region', 'aria-label': 'Demo controls' },
+    h('b', {}, 'DEMO MODE'), h('span', { class: 'mute' }, 'Your own sandbox. The event does not need to be running, and you are not on the live board.'), h('span', { class: 'grow' }),
+    S.team.allDone ? null : h('button', { class: 'btn alt sm', type: 'button', onclick: run(async () => { await api('/demo/skip', {}); viewKey = null; await refresh(true); }) }, 'Skip this sector'),
+    h('button', { class: 'btn alt sm', type: 'button', 'aria-pressed': showAns, onclick: () => { showAns = !showAns; localStorage.setItem('rogue_demo_ans', showAns ? '1' : '0'); renderGame(); } }, showAns ? 'Hide answers' : 'Show answers'),
+    h('button', { class: 'btn alt sm', type: 'button', onclick: run(async () => { if (!confirm('Restart the demo from the beginning?')) return; await api('/demo/restart', {}); wipeLocal(); viewKey = null; await refresh(true); }) }, 'Restart'),
+    h('button', { class: 'btn alt sm', type: 'button', onclick: leaveDemo }, 'Leave demo'));
+}
+const demoNote = (label, text) => (S && S.team && S.team.demo && showAns && text ? h('p', { class: 'demo-ans' }, label + ' ', h('code', {}, text)) : null);
 
 /* ---------- Stage ---------- */
 function stage() {
@@ -188,7 +204,10 @@ function hintsView(t) {
 function questionView(t) {
   if (t.solved) return h('div', { class: 'solved' }, '✔ Verified');
   const fb = h('p', { class: 'fb', role: 'status' }), inp = h('input', { class: 'in', placeholder: 'Enter answer…', autocomplete: 'off', 'aria-label': 'Answer' }), btn = h('button', { class: 'btn', type: 'submit' }, 'Submit');
-  return h('div', { class: 'stack' }, h('p', {}, t.prompt), h('form', { class: 'ans', onsubmit: async (e) => { e.preventDefault(); if (!inp.value.trim()) return; btn.disabled = true;
+  /* Some questions come with an interactive widget (see widgets.js). It only helps build the answer; the server still checks it. */
+  const mkW = t.widget && window.RogueWidgets && window.RogueWidgets[t.widget]; let wEl = null;
+  if (mkW) { try { wEl = mkW({ h, sfx, beep, toast, task: t, setAnswer: (v) => { inp.value = v; } }); } catch (x) { console.error('Widget failed', x); } }
+  return h('div', { class: 'stack' }, h('p', { class: 'prompt' }, t.prompt), demoNote('Demo answer:', t.demoAnswer), wEl, h('form', { class: 'ans', onsubmit: async (e) => { e.preventDefault(); if (!inp.value.trim()) return; btn.disabled = true;
     try { const r = await api('/submit', { taskId: t.id, answer: inp.value });
       if (r.correct) return afterCorrect(r);
       fb.className = 'fb bad'; fb.textContent = '✖ ACCESS DENIED. Try again.'; sfx.bad(); void fb.offsetWidth;
@@ -333,7 +352,7 @@ function decoderView(t) {
       fb.className = 'fb bad'; fb.textContent = `✖ SIGNATURE MISMATCH. ${r.match}% of the message is in the right place. Debug your program.`; meter.hidden = false; meter.firstChild.style.width = (r.match || 0) + '%'; sfx.bad(); void fb.offsetWidth;
     } catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { refreshOut(); } });
   draw();
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'stack' }, demoNote('Demo message to decode into:', t.demoAnswer),
     h('details', { class: 'help', ...(firstHelp && !guide ? { open: true } : {}) }, h('summary', {}, 'What am I doing?'), h('div', {},
       h('p', {}, 'The AI scrambled a message. You build a little program that turns it back into English.'),
       h('ul', {}, h('li', {}, 'The ', h('b', {}, 'for each character'), ' loop looks at the message one letter at a time. ', h('b', {}, 'ch'), ' is the letter it is looking at.'),
@@ -352,6 +371,7 @@ function finalView() {
   const fb = h('p', { class: 'fb', role: 'status' }), inp = h('input', { class: 'in', placeholder: 'FRAGMENT FRAGMENT FRAGMENT…', autocomplete: 'off', 'aria-label': 'Master override phrase' }), btn = h('button', { class: 'btn red', type: 'submit' }, 'Execute override');
   return h('div', { class: 'panel' }, h('div', { class: 'stage-h' }, h('h2', {}, '⌬ Master override')),
     h('p', {}, 'Every sector is restored. Enter all five fragments, in the order you recovered them (Coding → Science → Math → Logic → Fun) to shut the AI down.'),
+    demoNote('Demo answer:', S.stations.map((s) => s.word).join(' ')),
     h('form', { class: 'ans', onsubmit: async (e) => { e.preventDefault(); if (!inp.value.trim()) return; btn.disabled = true;
       try { const r = await api('/final', { answer: inp.value }); if (r.correct) { sfx.win(); viewKey = null; return refresh(true); } fb.className = 'fb bad'; fb.textContent = '✖ OVERRIDE REJECTED. Check the order and spelling of your fragments.'; sfx.bad(); void fb.offsetWidth; }
       catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { btn.disabled = false; } } }, inp, btn), fb);
@@ -367,8 +387,17 @@ function renderVictory() {
   if (!renderVictory.done) { renderVictory.done = true; sfx.win(); }
 }
 /* ---------- Boot ---------- */
-const watch = (location.hash.match(/watch=([A-Za-z0-9]+)/) || [])[1];
-if (watch) startSpectate(watch);
+const watch = (location.hash.match(/watch=([A-Za-z0-9]+)/) || [])[1], demoKey = new URLSearchParams(location.search).get('demo');
+/* A demo link: reuse this browser's demo session if it still works, otherwise start a fresh sandbox team. */
+async function startDemo(key) {
+  const saved = localStorage.getItem('rogue_demo_tok');
+  if (saved && localStorage.getItem('rogue_demo_key') === key) { token = saved; try { await api('/state'); localStorage.setItem('rogue_team', token); return refresh(true); } catch { /* the session is gone: start a new one */ } }
+  token = '';
+  try { const d = await api('/demo/start', { key }); token = d.token; localStorage.setItem('rogue_team', token); localStorage.setItem('rogue_demo_tok', token); localStorage.setItem('rogue_demo_key', key); localStorage.setItem('rogue_code', d.code); await refresh(true); }
+  catch (e) { renderJoin(''); toast(e.message); }
+}
+if (demoKey) startDemo(demoKey);
+else if (watch) startSpectate(watch);
 else if (token) refresh(true); else renderJoin(new URLSearchParams(location.search).get('code') || localStorage.getItem('rogue_code') || '');
-setInterval(() => refresh(false), 4000);
+setInterval(() => { if (!demoKey || token) refresh(false); }, 4000);
 })();
