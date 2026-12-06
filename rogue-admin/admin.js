@@ -46,7 +46,7 @@ const area = (v = '', ph = '') => { const a = el('textarea', { maxlength: 3000, 
 const select = (opts, v) => { const s = el('select', {}, opts.map(([val, t]) => el('option', { value: val }, t))); s.value = v; return s; };
 
 /* ---------- App state ---------- */
-let meta = null, events = [], cur = null, tab = 'run', pollT;
+let meta = null, events = [], cur = null, tab = 'run', pollT, monTeam = null, monMin = 'all', storyAns = false;
 
 async function start() {
   try { await fetch('/api/admin/me').then((r) => { if (!r.ok) throw 0; }); } catch { return showLogin(); }
@@ -70,7 +70,7 @@ async function showList() {
 }
 async function open(id, t) {
   try { events = await api('/events'); } catch (e) { return fail(e); }
-  cur = events.find((e) => e.id === id); if (!cur) return showList(); tab = t || tab; render();
+  cur = events.find((e) => e.id === id); if (!cur) return showList(); tab = t || tab; monTeam = null; render();
 }
 function eventDialog(ev) {
   dialog({ title: ev ? 'Event settings' : 'New event', hint: 'The five words are revealed to teams one by one. The master override is all five, in station order.',
@@ -85,9 +85,9 @@ function eventDialog(ev) {
 function render() {
   const e = cur;
   setView(head(e.title, `Join code ${e.code}`, el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: showList }, '← All events')),
-    el('div', { class: 'subtabs' }, [['run', 'Run live'], ['tasks', 'Tasks'], ['settings', 'Settings & words']].map(([k, l]) => el('button', { type: 'button', 'aria-pressed': tab === k, onclick: () => { tab = k; render(); } }, l))),
+    el('div', { class: 'subtabs' }, [['run', 'Run live'], ['monitor', 'Monitor'], ['tasks', 'Tasks'], ['story', 'Story'], ['settings', 'Settings & words']].map(([k, l]) => el('button', { type: 'button', 'aria-pressed': tab === k, onclick: () => { tab = k; monTeam = null; render(); } }, l))),
     el('div', { id: 'pane' }));
-  ({ run: renderRun, tasks: renderTasks, settings: renderSettings })[tab]();
+  ({ run: renderRun, monitor: renderMonitor, tasks: renderTasks, story: renderStory, settings: renderSettings })[tab]();
 }
 const copy = (t) => navigator.clipboard.writeText(t).then(() => toast('Copied.'), () => toast(t));
 
@@ -116,8 +116,9 @@ async function renderRun() {
     el('section', { class: 'panel', id: 'teams' }, el('h3', {}, 'Teams'), el('p', { class: 'hint' }, 'Loading…')));
   const draw = async () => {
     let rows; try { rows = await api(`/events/${e.id}/teams`); } catch { return; } const box = $('#teams'); if (!box) return;
-    box.replaceChildren(el('h3', {}, `Teams (${rows.length})`), rows.length ? el('table', { class: 'tbl' }, el('thead', {}, el('tr', {}, ['Team', 'Sectors', 'Now on', 'Seen', ''].map((x) => el('th', {}, x)))),
+    box.replaceChildren(el('h3', {}, `Teams (${rows.length})`), rows.length ? el('table', { class: 'tbl' }, el('thead', {}, el('tr', {}, ['Team', 'Sectors', 'Now on', 'Seen', 'Integrity', ''].map((x) => el('th', {}, x)))),
       el('tbody', {}, rows.map((t) => el('tr', {}, el('td', {}, el('b', {}, t.name), t.finishedAt ? badge('finished ' + fmt(t.elapsed), 'ok') : null), el('td', {}, `${t.done}/5`), el('td', {}, t.finishedAt ? '—' : `${t.current} ${t.currentSolved}`), el('td', {}, ago(t.lastSeen)),
+        el('td', {}, el('button', { class: 'tlink', type: 'button', title: 'Open this team\'s activity', onclick: () => { tab = 'monitor'; monTeam = t.id; render(); } }, riskBadge(t.risk))),
         el('td', {}, el('div', { class: 'btns' },
           !t.finishedAt && t.done < 5 ? b('Skip sector', 'btn--ghost', async () => { try { await api('/teams/' + t.id, { method: 'PUT', body: { action: 'pass' } }); draw(); } catch (x) { fail(x); } }) : null,
           b('Reset', 'btn--ghost', async () => { if (confirm(`Reset ${t.name}'s progress?`)) { try { await api('/teams/' + t.id, { method: 'PUT', body: { action: 'reset' } }); draw(); } catch (x) { fail(x); } } }),
@@ -175,6 +176,143 @@ function taskDialog(t, station) {
       const vals = () => ({ station: st.value, type: ty.value, title: ti.value, story: story.value, hints: hints.value.split('\n'), prompt: prompt.value, widget: wd.value, validation: { mode: mode.value, answers: ans.value.split('\n'), tolerance: tol.value }, plaintext: plain.value, steps: steps.value, assist: assist.checked });
       return vals; },
     onSubmit: async (body) => { if (t) await api('/tasks/' + t.id, { method: 'PUT', body }); else await api(`/events/${cur.id}/tasks`, { method: 'POST', body }); toast('Saved.'); tab = 'tasks'; await open(cur.id, 'tasks'); } });
+}
+
+/* ---------- Monitor: integrity, answers, everything a team does ---------- */
+const clock = (v) => new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const dur = (ms) => { const s = Math.round((ms || 0) / 1000); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'; };
+const LEVEL = { high: ['High', 'bad'], medium: ['Medium', 'warn'], low: ['Low', 'mute'], clean: ['Clean', 'ok'] };
+const riskBadge = (r) => badge(r.level === 'clean' ? 'Clean' : `${LEVEL[r.level][0]} · ${r.score}`, LEVEL[r.level][1]);
+const kn = (r, ...ks) => ks.reduce((a, k) => a + ((r.kinds[k] || {}).n || 0), 0);
+const kms = (r, ...ks) => ks.reduce((a, k) => a + ((r.kinds[k] || {}).ms || 0), 0);
+const SEV = { flag: '⚑', warn: '▲', info: '•' };
+function describe(e) {
+  const d = e.data || {}, q = (t) => `“${t || '?'}”`;
+  switch (e.kind) {
+    case 'join': return 'Joined the event.';
+    case 'page_load': return d.where === 'reload' ? 'Reloaded the game page.' : 'Opened the game page.';
+    case 'tab_hidden': return 'Left the game: switched tab, minimised, or another app covered the browser.';
+    case 'tab_away': return `Came back to the tab after ${dur(d.ms)} away.`;
+    case 'focus_lost': return `Clicked outside the game page for ${dur(d.ms)} (another window, split screen or a browser panel).`;
+    case 'copy': return d.where === 'answer' ? 'Copied text from the answer box.' : `Copied ${d.len ? d.len + ' characters of ' : ''}the page text. This is how a question gets pasted into another tool.`;
+    case 'cut': return d.where === 'answer' ? 'Cut text from the answer box.' : `Cut text from the page${d.len ? ' (' + d.len + ' characters)' : ''}.`;
+    case 'paste': return `Pasted ${d.len ? d.len + ' characters' : 'text'} into the ${d.where === 'answer' ? 'answer box' : 'page'}.`;
+    case 'right_click': return `Right-clicked the page (${d.where || 'page'}). That menu offers “Search with Google Lens”.`;
+    case 'long_press': return 'Long-pressed the screen (phones offer copy and Google Lens this way).';
+    case 'screenshot_key': return `Pressed a screenshot shortcut (${d.key}).`;
+    case 'devtools_key': return `Pressed a developer-tools shortcut (${d.key}).`;
+    case 'devtools_open': return `Developer tools look open (the page shrank by ${d.gap}px).`;
+    case 'print_key': return 'Tried to print the page.';
+    case 'panel_open': return `A browser side panel opened (the page lost ${d.gap}px of width). Google Lens results open in this panel.`;
+    case 'panel_closed': return 'The side panel closed again.';
+    case 'lens_suspect': return `Possible Google Lens use: ${d.why}.`;
+    case 'grade': return `Chose grade level ${['', 'K-2', '3-5', '6-8', '9-12'][d.n] || d.n} for the coding task.`;
+    case 'hint': return `Opened hint ${d.n} on ${q(d.task)}.`;
+    case 'wrong': return `Wrong answer on ${q(d.task)}: ${d.answer ? '“' + d.answer + '”' : '(blank)'}${d.match != null ? ` (${d.match}% of the message right)` : ''}`;
+    case 'correct': return `Solved ${q(d.task)}.`;
+    case 'station_done': return `Finished the ${d.station} sector.`;
+    case 'final_wrong': return `Wrong master override: ${d.answer ? '“' + d.answer + '”' : '(blank)'}`;
+    case 'final_ok': return 'Entered the correct master override.';
+    case 'guessing': return `${d.n} wrong answers in one minute on ${q(d.task)}. Looks like guessing.`;
+    case 'solved_after_away': return `Solved ${q(d.task)} ${d.gap}s after coming back from ${dur(d.ms)} away.`;
+    case 'second_device': return 'A second browser or tab is playing as this team.';
+    default: return e.kind;
+  }
+}
+const feedRow = (e, withTeam) => el('li', { class: 'frow sev-' + e.sev }, el('span', { class: 'ft' }, clock(e.at)), el('span', { class: 'fs', title: e.sev }, SEV[e.sev] || '•'),
+  withTeam ? el('button', { class: 'tlink fteam', type: 'button', onclick: () => { monTeam = e.teamId; render(); } }, e.team) : null, el('span', { class: 'fmsg' }, describe(e)));
+const filterSel = (v, onChange) => { const f = select([['all', 'Everything'], ['warn', 'Warnings and flags'], ['flag', 'Flags only']], v); f.addEventListener('change', () => onChange(f.value)); f.setAttribute('aria-label', 'Filter activity'); return f; };
+
+async function renderMonitor() {
+  if (monTeam) return renderTeamLog();
+  const e = cur, pane = $('#pane'), teamsBox = el('div'), feedBox = el('div');
+  const clear = el('button', { class: 'btn btn--ghost btn--danger btn--sm', type: 'button', onclick: async () => { if (!confirm('Clear the whole activity log for this event? Team progress is kept.')) return; try { await api(`/events/${e.id}/monitor`, { method: 'DELETE' }); draw(); } catch (x) { fail(x); } } }, 'Clear log');
+  pane.replaceChildren(
+    el('section', { class: 'panel' }, el('h3', {}, 'Integrity monitor'),
+      el('p', { class: 'hint' }, 'Every join, answer attempt (right and wrong), hint and sector is logged, and each player page reports when a team leaves the page, copies or pastes, right-clicks, presses a screenshot or developer-tools shortcut, or opens a browser side panel. Players see a notice that this happens. Demo sessions are never logged.'),
+      el('p', { class: 'hint' }, 'Google Lens: no website can see Lens directly. The monitor flags what it usually causes: a right-click followed by leaving the page, or a side panel opening (Lens results open in one). Treat flags as a reason to look, not as proof.'),
+      el('div', { class: 'bar legend' }, badge('⚑ flag = 3 points', 'bad'), badge('▲ warning = 1 point', 'warn'), badge('• info = 0', 'mute'), badge('Medium 4+ · High 10+', 'mute'))),
+    el('section', { class: 'panel' }, el('h3', {}, 'Teams, most suspicious first'), teamsBox),
+    el('section', { class: 'panel' }, el('div', { class: 'bar' }, el('h3', {}, 'Live activity'), el('span', { class: 'grow' }), filterSel(monMin, (v) => { monMin = v; draw(); }), clear), feedBox));
+  const th = (x) => el('th', {}, x), cell = (n, f) => el('td', { class: n ? 'hot' : 'zero' }, n ? (f ? f(n) : String(n)) : '–');
+  async function draw() {
+    let d; try { d = await api(`/events/${e.id}/monitor?min=${monMin}`); } catch { return; } if (!teamsBox.isConnected) return;
+    teamsBox.replaceChildren(d.teams.length ? el('div', { class: 'scroll' }, el('table', { class: 'tbl mon' }, el('thead', {}, el('tr', {}, [['Team', ''], ['Risk', 'Flags score 3 points, warnings 1'], ['Sectors', 'Sectors finished'], ['Left', 'Times they left the page'], ['Away', 'Total time away from the page'], ['Copy', 'Copy, cut and paste'], ['R-click', 'Right-clicks (the menu that offers Google Lens)'], ['Lens', 'Possible Google Lens signs'], ['Keys', 'Screenshot, developer-tools and print shortcuts'], ['', '']].map(([x, tip]) => el('th', { title: tip }, x)))),
+      el('tbody', {}, d.teams.map((t) => { const r = t.risk;
+        return el('tr', {}, el('td', {}, el('span', { class: 'pres ' + (t.online ? 'on' : '') , title: t.online ? 'Online now' : 'Last seen ' + ago(t.lastSeen) }), el('b', {}, t.name), t.finishedAt ? badge('finished', 'ok') : null), el('td', {}, riskBadge(r)), el('td', {}, `${t.done}/5`),
+          cell(kn(r, 'tab_hidden', 'focus_lost')), cell(kms(r, 'tab_away', 'focus_lost'), dur), cell(kn(r, 'copy', 'cut', 'paste')), cell(kn(r, 'right_click')), cell(kn(r, 'lens_suspect', 'panel_open')), cell(kn(r, 'screenshot_key', 'devtools_key', 'devtools_open', 'print_key')),
+          el('td', {}, el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => { monTeam = t.id; render(); } }, 'Details'))); })))) : el('p', { class: 'empty' }, 'No teams yet.'));
+    feedBox.replaceChildren(d.feed.length ? el('ol', { class: 'feed' }, d.feed.map((x) => feedRow(x, true))) : el('p', { class: 'empty' }, monMin === 'all' ? 'Nothing logged yet. Activity appears here once teams join and the event is live.' : 'No warnings or flags. Good.'));
+  }
+  draw(); pollT = setInterval(draw, 4000);
+}
+
+/* One team: progress, every answer they tried, every hint, every flag */
+async function renderTeamLog() {
+  const pane = $('#pane'), box = el('div'); let min = 'all', data = null;
+  pane.replaceChildren(el('div', { class: 'bar' }, el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => { monTeam = null; render(); } }, '← All teams')), box);
+  const paint = () => {
+    const { team, stations, entries } = data, r = team.risk, byTask = {};
+    entries.forEach((x) => { const k = (x.data || {}).task; if (!k) return; const o = byTask[k] || (byTask[k] = { wrong: [], solved: null, hints: 0 }); if (x.kind === 'wrong') o.wrong.push(x); else if (x.kind === 'correct') o.solved = x.at; else if (x.kind === 'hint') o.hints++; });
+    const stat = (k, v) => el('div', { class: 'kv' }, el('span', {}, k), el('b', {}, String(v)));
+    const shown = entries.filter((x) => min === 'all' || (min === 'warn' ? x.sev !== 'info' : x.sev === 'flag'));
+    box.replaceChildren(
+      el('section', { class: 'panel' }, el('h3', {}, team.name, ' ', riskBadge(r), ' ', team.online ? badge('online now', 'ok') : badge('last seen ' + ago(team.lastSeen), 'mute'), team.finishedAt ? [' ', badge('finished ' + fmt(team.elapsed), 'ok')] : null),
+        stat('Joined', new Date(team.createdAt).toLocaleString()), stat('Times left the page', kn(r, 'tab_hidden', 'focus_lost')), stat('Total time away from the page', dur(kms(r, 'tab_away', 'focus_lost'))),
+        stat('Copy / cut / paste', kn(r, 'copy', 'cut', 'paste')), stat('Right-clicks (Google Lens menu)', kn(r, 'right_click')), stat('Possible Google Lens signs', kn(r, 'lens_suspect', 'panel_open')),
+        stat('Screenshot / developer-tools / print keys', kn(r, 'screenshot_key', 'devtools_key', 'devtools_open', 'print_key')), stat('Hints opened', kn(r, 'hint')), stat('Wrong answers', kn(r, 'wrong', 'final_wrong')),
+        stat('Solved right after coming back from away', kn(r, 'solved_after_away')), stat('Guessing bursts', kn(r, 'guessing')), stat('Second browser or tab seen', kn(r, 'second_device'))),
+      el('section', { class: 'panel' }, el('h3', {}, 'Progress and answers'),
+        ...stations.map((s) => el('div', { class: 'pstat' }, el('div', { class: 'bar' }, el('b', {}, `${s.name} · ${s.sector}`), badge(s.status, s.status === 'done' ? 'ok' : s.status === 'open' ? 'warn' : 'mute'), s.status === 'done' && s.word ? el('small', {}, 'word: ' + s.word) : null),
+          s.tasks.length ? el('ul', { class: 'plain' }, s.tasks.map((t) => { const o = byTask[t.title] || { wrong: [], hints: 0 };
+            return el('li', { class: 'ptask' }, el('span', {}, (t.solved ? '✔ ' : '○ ') + t.title), el('small', {}, `${o.wrong.length} wrong · ${o.hints} hint${o.hints === 1 ? '' : 's'}${o.solved ? ' · solved ' + clock(o.solved) : ''}`),
+              o.wrong.length ? el('small', { class: 'tries' }, 'Tried: ' + [...new Set(o.wrong.map((x) => x.data.answer || '(blank)'))].slice(0, 6).map((a) => '“' + (a.length > 60 ? a.slice(0, 60) + '…' : a) + '”').join('  ')) : null); })) : el('p', { class: 'hint' }, 'No tasks in this sector.')))),
+      el('section', { class: 'panel' }, el('div', { class: 'bar' }, el('h3', {}, `Full timeline (${shown.length})`), el('span', { class: 'grow' }), filterSel(min, (v) => { min = v; paint(); })),
+        shown.length ? el('ol', { class: 'feed' }, shown.map((x) => feedRow(x, false))) : el('p', { class: 'empty' }, 'Nothing here.')));
+  };
+  const load = async () => { try { data = await api(`/teams/${monTeam}/log`); } catch (x) { if (!data) { monTeam = null; fail(x); render(); } return; } if (box.isConnected) paint(); };
+  await load(); pollT = setInterval(load, 4000);
+}
+
+/* ---------- Story: read the whole storyline in order ---------- */
+async function renderStory() {
+  let st, tasks; try { [st, tasks] = await Promise.all([api('/story'), api(`/events/${cur.id}/tasks`)]); } catch (x) { return fail(x); }
+  const body = el('article', { class: 'story' }), chk = el('input', { type: 'checkbox' }); chk.checked = storyAns; let plain = '';
+  const build = () => {
+    const txt = [], para = (t, cls) => { txt.push(t); return el('p', { class: cls }, t); };
+    const head = (c, label) => { const sub = [c.time, c.where || label].filter(Boolean).join(' · '); txt.push('', `=== ${c.title || label} (${sub}) ===`); return el('header', {}, el('h3', {}, c.title || label), el('small', {}, sub)); };
+    const sec = [], P = st.prologue || {};
+    sec.push(el('section', { class: 'chap' }, head(P, 'Prologue'), (P.lines || []).map((t) => para(t, 'scene')), P.entry ? para('Incident log: ' + P.entry, 'logline') : null));
+    meta.stations.forEach((s, si) => {
+      const c = (st.chapters || {})[s.key] || {}, list = tasks.filter((t) => t.station === s.key), kids = [head(c, s.sector)];
+      txt.push(`(Opening scene, button: “${c.cta || 'Begin'}”)`); (c.scene || []).forEach((t) => kids.push(para(t, 'scene')));
+      if (c.entry) kids.push(para('Incident log while sealed: ' + c.entry, 'logline'));
+      list.forEach((t, i) => {
+        const beat = (c.beats || []).length ? c.beats[i % c.beats.length] : '', box = el('div', { class: 'tblock' }); txt.push('', `-- Task ${i + 1} of ${list.length}: ${t.title}`);
+        box.append(el('small', {}, `Task ${i + 1} of ${list.length}: ${t.title}`)); if (beat) box.append(para(beat, 'beat')); if (t.story) box.append(para(t.story, 'tstory'));
+        if (chk.checked) {
+          if (t.type === 'question') { box.append(para('Question: ' + t.prompt, 'qa'), para('Accepted answer(s): ' + t.validation.answers.join(' | '), 'qa')); } else box.append(para('Secret message to decode: ' + t.plaintext, 'qa'));
+          (t.hints || []).forEach((h, k) => box.append(para(`Hint ${k + 1}: ${h}`, 'qa')));
+        }
+        kids.push(box);
+      });
+      if (!list.length) kids.push(el('p', { class: 'hint' }, 'No tasks in this sector yet.'));
+      if (c.epitaph) kids.push(para('When the sector is restored: ' + c.epitaph, 'epi'));
+      if (chk.checked && cur.words && cur.words[s.key]) kids.push(para(`Fragment given: ${cur.words[s.key]}`, 'qa'));
+      sec.push(el('section', { class: 'chap' }, kids));
+    });
+    const F = st.final || {}, fk = [head(F, 'Master override')]; (F.scene || []).forEach((t) => fk.push(para(t, 'scene')));
+    if (F.entry) fk.push(para('Incident log: ' + F.entry, 'logline')); if (F.epitaph) fk.push(para('When the override is spoken: ' + F.epitaph, 'epi'));
+    if (chk.checked) fk.push(para('Master override phrase: ' + meta.stations.map((s) => (cur.words || {})[s.key] || '—').join(' '), 'qa'));
+    sec.push(el('section', { class: 'chap' }, fk));
+    const E = st.epilogue || {}; sec.push(el('section', { class: 'chap' }, head(E, 'Epilogue'), (E.lines || []).map((t) => para(t, 'scene'))));
+    plain = txt.join('\n').trim(); body.replaceChildren(...sec);
+  };
+  chk.addEventListener('change', () => { storyAns = chk.checked; build(); });
+  $('#pane').replaceChildren(el('section', { class: 'panel' }, el('h3', {}, 'The storyline, in the order players read it'),
+    el('p', { class: 'hint' }, 'Opening scenes, the lines that pop up between tasks, each task\'s briefing, and how every sector ends. The chapter text lives in public/rogue-ai/story.js (edit that file and restart to change it); each task\'s briefing is edited under Tasks.'),
+    el('div', { class: 'bar' }, el('label', { class: 'check' }, chk, el('span', {}, 'Also show questions, answers, hints and fragments')), el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => copy(plain) }, 'Copy as plain text'))), el('section', { class: 'panel' }, body));
+  build();
 }
 
 start();
