@@ -8,7 +8,7 @@ const path = require('path');
 const vm = require('vm');
 const rateLimit = require('express-rate-limit');
 const ops = require('./public/rogue-ai/ops.js');
-const { sectorTasks } = require('./rogue-tasks');
+const { sectorTasks, oldSets } = require('./rogue-tasks');
 
 const STATIONS = [
   { key: 'coding', name: 'Coding', sector: 'Core Sector' },
@@ -57,7 +57,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       steps: 'shift 3' });
     /* Math is left as a placeholder on purpose, until its task is written. */
     const ph = (station, i) => ({ station, type: 'question', title: `Placeholder ${STATIONS[i].name} task`, story: 'Replace this in the admin page. Answer: placeholder', prompt: 'Type the word "placeholder".', validation: { mode: 'text', answers: ['placeholder'] }, hints: [] });
-    const docs = [demo, ...sectorTasks.science.map(cleanTask), cleanTask(ph('math', 2)), ...sectorTasks.logic.map(cleanTask), ...sectorTasks.fun.map(cleanTask)].map((d, i) => ({ ...d, eventId: ev, order: i }));
+    const docs = [...sectorTasks.coding.map(cleanTask), demo, ...sectorTasks.science.map(cleanTask), cleanTask(ph('math', 2)), ...sectorTasks.logic.map(cleanTask), ...sectorTasks.fun.map(cleanTask)].map((d, i) => ({ ...d, eventId: ev, order: i }));
     await T.insertMany(docs);
     console.log('Seeded Rogue AI demo event (join code ROGUE)');
   }
@@ -66,11 +66,21 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
      Only a sector whose tasks are all still placeholders is touched, so anything an admin has written is never overwritten. */
   async function upgradePlaceholders() {
     const ev = await E.findOne({ code: 'ROGUE' }); if (!ev) return;
+    const sameSet = (list, titles) => list.length === titles.length && titles.every((x) => list.some((t) => t.title === x));
     for (const [station, defs] of Object.entries(sectorTasks)) {
       const list = await T.find({ eventId: ev._id, station }).sort({ order: 1 }).toArray();
-      /* Also swap out the old DNA science tasks (all five still untouched) for the easier ones. */
-      const isOldDna = station === 'science' && list.length && list.every((t) => t.widget === 'dna' && /^Specimen \d/.test(t.title || ''));
-      if (!list.length || !(isOldDna || list.every((t) => /^Placeholder /.test(t.title || '')))) continue;
+      if (!list.length) continue;
+      /* Coding: the cipher decoder stays as the last task. The lessons are slotted in before it, only if it is still alone. */
+      if (station === 'coding') {
+        if (!(oldSets.coding || []).some((titles) => sameSet(list, titles))) continue;
+        const first = list[0].order || 0;
+        await T.insertMany(defs.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: first - (defs.length - i) / 100 })));
+        console.log('Rogue AI: added the coding lessons to the demo event');
+        continue;
+      }
+      /* Other sectors: swap in the new tasks only if every task is a placeholder or an untouched earlier version. */
+      const isOld = (oldSets[station] || []).some((titles) => sameSet(list, titles));
+      if (!(isOld || list.every((t) => /^Placeholder /.test(t.title || '')))) continue;
       const base = Math.min(...list.map((t) => t.order || 0));
       await T.deleteMany({ _id: { $in: list.map((t) => t._id) } });
       await T.insertMany(defs.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: base + i })));
