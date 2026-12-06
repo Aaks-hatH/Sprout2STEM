@@ -68,7 +68,9 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     const ev = await E.findOne({ code: 'ROGUE' }); if (!ev) return;
     for (const [station, defs] of Object.entries(sectorTasks)) {
       const list = await T.find({ eventId: ev._id, station }).sort({ order: 1 }).toArray();
-      if (!list.length || !list.every((t) => /^Placeholder /.test(t.title || ''))) continue;
+      /* Also swap out the old DNA science tasks (all five still untouched) for the easier ones. */
+      const isOldDna = station === 'science' && list.length && list.every((t) => t.widget === 'dna' && /^Specimen \d/.test(t.title || ''));
+      if (!list.length || !(isOldDna || list.every((t) => /^Placeholder /.test(t.title || '')))) continue;
       const base = Math.min(...list.map((t) => t.order || 0));
       await T.deleteMany({ _id: { $in: list.map((t) => t._id) } });
       await T.insertMany(defs.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: base + i })));
