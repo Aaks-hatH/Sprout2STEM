@@ -92,8 +92,6 @@ h1,h2,h3{font-family:var(--disp);margin:0;letter-spacing:.06em;text-transform:up
 .block .ctl{margin-left:auto;display:flex;gap:.2rem}.block .ctl button{width:32px;height:32px;border:1px solid var(--line);background:none;color:var(--mu);cursor:pointer}.block .ctl button:hover{color:var(--tx);border-color:var(--tx)}
 .grip{cursor:grab;color:var(--mu);padding:0 .2rem;user-select:none}
 .block.focus{box-shadow:0 0 0 2px var(--bc)}.block .inner{margin-left:.4rem}
-.t-reverse,.t-reverseWords{--bc:var(--c)}.t-shift{--bc:var(--g)}.t-atbash{--bc:var(--v)}.t-swap{--bc:var(--a)}.t-swapCase{--bc:var(--p)}.t-repeat{--bc:var(--r)}
-.pal .t-reverse,.pal .t-reverseWords{--bc:var(--c)}
 .flow{text-align:center;color:var(--mu);font-size:.8rem;letter-spacing:.2em}
 .meter{height:8px;background:rgba(255,255,255,.1);margin-top:.5rem}.meter i{display:block;height:100%;background:var(--a);transition:width .5s}
 
@@ -110,3 +108,13 @@ h1,h2,h3{font-family:var(--disp);margin:0;letter-spacing:.06em;text-transform:up
 .c-coding .btn,.c-science .btn,.c-math .btn,.c-logic .btn,.c-fun .btn{--x:0}
 .panel.c-coding,.panel.c-science,.panel.c-math,.panel.c-logic,.panel.c-fun{border-color:var(--col)}
 .panel h3{color:var(--col,var(--g))}
+
+/* coding blocks */
+.t-each{--bc:var(--r)}.t-if{--bc:var(--a)}.t-shift{--bc:var(--g)}.t-mirror{--bc:var(--v)}.t-set{--bc:var(--c)}.t-add,.t-addText{--bc:var(--p)}.t-reverse,.t-reverseWords{--bc:var(--c)}
+.pal button{border-left-color:var(--bc)}.pc{margin:.6rem 0 0}.pc:first-child{margin-top:0}
+.block select{min-height:36px;background:rgba(0,0,0,.6);border:1px solid var(--line);color:var(--tx);font:.95rem var(--mono);padding:.1rem .3rem;max-width:100%}
+.block .not{display:flex;align-items:center;gap:.3rem;color:var(--mu);font-size:.9rem}.block .not input{width:auto;min-height:0}
+.sec{margin:.2rem 0 0 .3rem;padding-left:.6rem;border-left:2px solid var(--bc)}.sec.on{border-left-width:4px;background:rgba(255,255,255,.04)}
+.sec-h{background:none;border:0;color:var(--mu);font:.8rem var(--disp);letter-spacing:.14em;text-transform:uppercase;cursor:pointer;padding:.25rem 0;text-align:left}.sec.on .sec-h{color:var(--bc)}
+.block input.ch{width:4.2rem}
+.help{border:1px solid var(--line);background:rgba(0,0,0,.4);padding:.6rem 1rem}.help summary{cursor:pointer;color:var(--a);font:.85rem var(--disp);letter-spacing:.12em;text-transform:uppercase}.help ul{margin:.4rem 0 0;padding-left:1.2rem}.help p{margin:.5rem 0 0}
