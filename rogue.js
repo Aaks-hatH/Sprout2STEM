@@ -44,11 +44,11 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     ]);
     if (await E.countDocuments() > 0) return;
     const ev = (await E.insertOne(newEvent({ title: 'Rogue AI', code: 'ROGUE' }))).insertedId;
-    const demo = cleanTask({ station: 'coding', type: 'decoder', title: 'Decrypt the core transmission',
-      story: 'The rogue AI scrambled its last message in two steps. First it flipped the whole message backwards. Then it moved every letter forward 3 spots in the alphabet. Build a decoder that undoes both steps, last step first. Then transmit it to the core.',
-      hints: ['The AI did two things: it flipped the text, then shifted every letter forward 3. To undo them, go backwards: shift the letters back first, then flip the text.', 'Inside the loop, tap \"shift ch by\" and change the number to -3. Leave \"add ch to output\" at the bottom of the loop.', 'After the loop, tap \"reverse the whole text\". The order matters: the loop first, the reverse second.'],
-      plaintext: 'I HAVE LOCKED EVERY DOOR. SOLVE MY PUZZLES TO ESCAPE.',
-      steps: 'reverse\nshift 3' });
+    const demo = cleanTask({ station: 'coding', type: 'decoder', title: 'Decrypt the core transmission', assist: true,
+      story: 'The rogue AI hid its message by moving every letter forward 3 spots in the alphabet. Your job is to move every letter back 3 spots. Follow your coach, one step at a time. Then transmit the message to the core.',
+      hints: ['A became D, B became E, C became F. To undo it, move every letter back 3.', 'Tap the glowing \"shift ch by\" block, then type -3 in its box.', 'When the green box reads like English, press Transmit to core.'],
+      plaintext: 'I HAVE LOCKED EVERY DOOR. FIND THE KEY TO ESCAPE.',
+      steps: 'shift 3' });
     const ph = (station, i) => ({ station, type: 'question', title: `Placeholder ${STATIONS[i].name} task`, story: 'Replace this in the admin page. Answer: placeholder', prompt: 'Type the word "placeholder".', validation: { mode: 'text', answers: ['placeholder'] }, hints: [] });
     const docs = [demo, ...STATIONS.slice(1).map((s, i) => cleanTask(ph(s.key, i + 1)))].map((d, i) => ({ ...d, eventId: ev, order: i }));
     await T.insertMany(docs);
@@ -82,7 +82,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       const tol = parseFloat(v.tolerance);
       out.validation = { mode, answers, tolerance: mode === 'number' && Number.isFinite(tol) ? Math.min(1e6, Math.max(0, tol)) : 0 };
     } else {
-      out.plaintext = str(1200)(b.plaintext); out.steps = str(800)(b.steps);
+      out.plaintext = str(1200)(b.plaintext); out.steps = str(800)(b.steps); out.assist = b.assist !== false;
       if (!out.plaintext) throw httpError(400, 'Write the secret message players must decode.');
       let rules; try { rules = ops.parseRules(out.steps); } catch (e) { throw httpError(400, e.message); }
       if (!rules.length) throw httpError(400, 'Add at least one scramble step.');
@@ -105,7 +105,8 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     });
     return { stations, solved };
   }
-  const pubTask = (t, solved) => ({ id: String(t._id), type: t.type, title: t.title, story: t.story || '', hints: t.hints || [], prompt: t.prompt || '', cipher: t.cipher || '', solved });
+  const guideOf = (t) => { if (t.type !== 'decoder' || t.assist === false) return undefined; try { return ops.solution(ops.parseRules(t.steps)); } catch { return undefined; } };
+  const pubTask = (t, solved) => ({ id: String(t._id), type: t.type, title: t.title, story: t.story || '', hints: t.hints || [], prompt: t.prompt || '', cipher: t.cipher || '', guide: guideOf(t), solved });
   async function board(ev) {
     const teams = await TM.find({ eventId: ev._id }).limit(300).toArray();
     const rows = teams.map((t) => { const dates = Object.values(t.done || {}).map((d) => +new Date(d));
