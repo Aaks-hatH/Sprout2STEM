@@ -8,13 +8,13 @@ const path = require('path');
 const vm = require('vm');
 const rateLimit = require('express-rate-limit');
 const ops = require('./public/rogue-ai/ops.js');
-const { sectorTasks, oldScience } = require('./rogue-tasks');
+const { sectorTasks, oldScience, oldLogic } = require('./rogue-tasks');
 
 const STATIONS = [
   { key: 'coding', name: 'Coding', sector: 'Core Sector' },
   { key: 'science', name: 'Science', sector: 'Lab Sector' },
   { key: 'math', name: 'Math', sector: 'Vault Sector' },
-  { key: 'logic', name: 'Logic', sector: 'Maze Sector' },
+  { key: 'logic', name: 'Logic', sector: 'Archive Sector' },
   { key: 'fun', name: 'Fun', sector: 'Arcade Sector' },
 ];
 const KEYS = STATIONS.map((s) => s.key);
@@ -82,6 +82,16 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       await T.deleteMany({ _id: { $in: sci.map((t) => t._id) } });
       await T.insertMany(sectorTasks.science.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: base + i })));
       console.log('Rogue AI: replaced the Science tasks with the easier version');
+    }
+    /* The first Logic task (The Three Gates) is swapped for the paper puzzles, but only if nobody has edited it. */
+    const lg = await T.find({ eventId: ev._id, station: 'logic' }).sort({ order: 1 }).toArray();
+    if (lg.length === 1 && lg[0].title === oldLogic.title && ((lg[0].validation || {}).answers || [])[0] === oldLogic.answer) {
+      const base = lg[0].order || 0;
+      await T.deleteMany({ _id: lg[0]._id });
+      /* the tasks after it move down so the order stays clean */
+      await T.updateMany({ eventId: ev._id, order: { $gt: base } }, { $inc: { order: sectorTasks.logic.length - 1 } });
+      await T.insertMany(sectorTasks.logic.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: base + i })));
+      console.log('Rogue AI: replaced the Logic task with the paper puzzles');
     }
   }
 
