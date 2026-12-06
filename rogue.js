@@ -8,6 +8,7 @@ const path = require('path');
 const vm = require('vm');
 const rateLimit = require('express-rate-limit');
 const ops = require('./public/rogue-ai/ops.js');
+const coding = require('./rogue-coding');
 const { sectorTasks, oldScience, oldLogic } = require('./rogue-tasks');
 
 const STATIONS = [
@@ -43,9 +44,10 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   const rand = (n) => crypto.randomBytes(n).toString('hex');
 
   /* The Coding sector's task: undo a shift-by-3 cipher with blocks (for each character, shift, add to output). */
-  const codingDecoder = () => cleanTask({ station: 'coding', type: 'decoder', title: 'Decrypt the core transmission', assist: true,
-      story: 'The rogue AI hid its message by moving every letter forward 3 spots in the alphabet. Your job is to move every letter back 3 spots. Follow your coach, one step at a time. Then transmit the message to the core.',
-      hints: ['A became D, B became E, C became F. To undo it, move every letter back 3.', 'Tap the glowing \"shift ch by\" block, then type -3 in its box.', 'When the green box reads like English, press Transmit to core.'],
+  const CODING_STORY = 'The rogue AI hid its message by folding it over itself, one layer at a time. The last fold it made is on the outside, so you unfold that one first. Pick your grade and your coach will set how many layers there are and how much help you get. Build a block program for each layer, test it, and watch the message come back. Then transmit it to the core.';
+  const codingDecoder = () => cleanTask({ station: 'coding', type: 'decoder', title: 'Decrypt the core transmission', assist: true, layered: true,
+      story: CODING_STORY,
+      hints: ['Each layer has its own hints. Open the hints inside the layer you are working on.', 'Test a layer as many times as you like. The match meter tells you how close you are.', 'When every layer is unfolded, press Transmit to core.'],
       plaintext: 'I HAVE LOCKED EVERY DOOR. FIND THE KEY TO ESCAPE.',
       steps: 'shift 3' });
 
@@ -89,6 +91,12 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
         console.log(`Rogue AI: replaced ${cd.length} Coding task(s) with the decoder task (old ones saved in rogue_tasks_backup)`);
       }
       await E.updateOne({ _id: ev._id }, { $set: { codingResetDone: true } });
+    }
+    /* One-time upgrade of the stock Coding decoder (shift 3) to the layered, grade-based mission. A decoder an admin has changed is never touched. */
+    if (!ev.codingLayeredDone) {
+      const cd = await T.find({ eventId: ev._id, station: 'coding' }).toArray(), stock = codingDecoder();
+      for (const t of cd) if (t.type === 'decoder' && !t.layered && t.title === stock.title && t.steps === 'shift 3' && t.plaintext === stock.plaintext) { await T.updateOne({ _id: t._id }, { $set: { layered: true, story: stock.story, hints: stock.hints } }); console.log('Rogue AI: upgraded the Coding decoder to the layered mission'); }
+      await E.updateOne({ _id: ev._id }, { $set: { codingLayeredDone: true } });
     }
     /* The first, harder Science tasks are swapped for the gentler ones, but only if nobody has edited them. */
     const sci = await T.find({ eventId: ev._id, station: 'science' }).sort({ order: 1 }).toArray();
@@ -140,13 +148,14 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       const tol = parseFloat(v.tolerance);
       out.validation = { mode, answers, tolerance: mode === 'number' && Number.isFinite(tol) ? Math.min(1e6, Math.max(0, tol)) : 0 };
     } else {
-      out.plaintext = str(1200)(b.plaintext); out.steps = str(800)(b.steps); out.assist = b.assist !== false;
+      out.plaintext = str(1200)(b.plaintext); out.steps = str(800)(b.steps); out.assist = b.assist !== false; out.layered = b.layered === true;
       if (!out.plaintext) throw httpError(400, 'Write the secret message players must decode.');
       let rules; try { rules = ops.parseRules(out.steps); } catch (e) { throw httpError(400, e.message); }
       if (!rules.length) throw httpError(400, 'Add at least one scramble step.');
       out.cipher = ops.scramble(out.plaintext, rules);
       if (ops.fold(out.cipher) === ops.fold(out.plaintext)) throw httpError(400, 'Those steps do not change the message. Try different ones.');
       if (ops.fold(ops.run(ops.solution(rules), out.cipher)) !== ops.fold(out.plaintext)) throw httpError(400, 'Those steps cannot be undone. Check them.');
+      if (out.layered && /[_#@]/.test(out.plaintext)) throw httpError(400, 'A layered message cannot contain _ # or @ (the layers use them to hide spaces).');
     }
     return out;
   }
@@ -219,10 +228,19 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     return { cipher, guide: help === 'none' ? undefined : ops.solution(rules), help };
   };
   const guideOf = (t) => { if (t.type !== 'decoder' || t.assist === false) return undefined; try { return ops.solution(ops.parseRules(t.steps)); } catch { return undefined; } };
-  const pubTask = (t, solved, demo, grade) => {
+  /* The layers of a layered coding task for a grade band. Layers are rebuilt from the task's message, so nothing about them is stored. */
+  const layersOf = (t, band) => { if (t.type !== 'decoder' || !t.layered || !band) return null; try { return coding.build(t.plaintext, band); } catch { return null; } };
+  const stageOf = (team, t) => Math.max(0, parseInt(((team && team.cstage) || {})[String(t._id)], 10) || 0);
+  /* Players get a layer's input, its briefing, its warm-up and its hints. They only get layers up to the one they are on, and never a target. */
+  const pubLayers = (layers, cur, help) => layers.map((l, k) => (k > cur ? { name: '???', locked: true } : { name: l.name, brief: l.brief, kind: l.kind, loop: l.loop, input: l.input, quiz: l.quiz, hints: l.hints, bug: help === 'short' ? '' : l.bug,
+    guide: help === 'none' ? undefined : l.guide, start: l.start || undefined }));
+  const pubTask = (t, solved, demo, grade, team) => {
     const band = bandOf(grade), d = t.type === 'decoder' && band ? decoderFor(t, band) : { cipher: t.cipher || '', guide: guideOf(t), help: 'full' };
-    const hints = t.hints || [];
-    return { id: String(t._id), type: t.type, title: t.title, story: t.story || '', hints, prompt: t.prompt || '', widget: t.widget || '', cipher: d.cipher, guide: d.guide, help: d.help, needsGrade: t.type === 'decoder' && !band, solved, demoAnswer: demo ? demoAnswer(t) : undefined };
+    const layers = layersOf(t, band), cur = layers ? Math.min(stageOf(team, t), layers.length) : 0;
+    const hints = layers ? [] : t.hints || [];
+    return { id: String(t._id), type: t.type, title: t.title, story: t.story || '', hints, prompt: t.prompt || '', widget: t.widget || '', cipher: layers ? layers[0].input : d.cipher, guide: layers ? undefined : d.guide, help: d.help, needsGrade: t.type === 'decoder' && !band, solved,
+      layers: layers ? pubLayers(layers, Math.min(cur, layers.length - 1), d.help) : undefined, stage: layers ? cur : undefined, band: layers ? band : undefined, final: layers && cur >= layers.length ? t.plaintext : undefined, /* the whole message is only sent once every layer is unfolded */
+      demoAnswer: demo ? demoAnswer(t) : undefined };
   };
   async function board(ev) {
     const teams = (await TM.find({ eventId: ev._id }).limit(300).toArray()).filter((t) => !t.demo);
@@ -276,15 +294,36 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       team: { demo: !!team.demo, grade: bandOf(team.grade), name: team.name, finishedAt: team.finishedAt, allDone, elapsed: team.finishedAt && ev.startedAt ? new Date(team.finishedAt) - new Date(ev.startedAt) : null, winMessage: team.finishedAt ? ev.winMessage : '' },
       /* tasks are only sent for the open station, and only while the event is live */
       stations: stations.map((s) => ({ key: s.key, name: s.name, sector: s.sector, total: s.total, solved: s.solved, status: s.status, word: s.word,
-        tasks: s.status === 'open' && ev.status === 'live' ? s.tasks.map((t) => pubTask(t, solved.has(String(t._id)), !!team.demo, team.grade)) : [] })) });
+        tasks: s.status === 'open' && ev.status === 'live' ? s.tasks.map((t) => pubTask(t, solved.has(String(t._id)), !!team.demo, team.grade, team)) : [] })) });
   }));
 
   /* The team picks a grade level for the coding task. It can be changed later. */
   pub.post('/grade', submitLimit, wrap(async (req, res) => {
     const { team } = await auth(req), g = bandOf((req.body || {}).grade); if (!g) throw httpError(400, 'Pick a grade level.');
-    await TM.updateOne({ _id: team._id }, { $set: { grade: g } });
+    await TM.updateOne({ _id: team._id }, { $set: { grade: g }, $unset: { cstage: '' } }); /* a new level means a new mission, so layer progress starts over */
     await logEv(team, 'grade', 'info', { n: g });
     res.json({ ok: true, grade: g });
+  }));
+
+  /* Layered coding task: check one layer. When a layer's output matches, the team moves on to the next one. */
+  pub.post('/stage', submitLimit, wrap(async (req, res) => {
+    const { team, ev: raw } = await auth(req), ev = effEv(raw, team);
+    if (ev.status !== 'live') throw httpError(409, ev.status === 'ended' ? 'The event has ended.' : 'The event has not started yet.');
+    const task = await T.findOne({ _id: oid((req.body || {}).taskId), eventId: ev._id }); if (!task) throw httpError(404, 'Task not found.');
+    const { stations, solved } = await stationsFor(ev, team), st = stations.find((s) => s.key === task.station);
+    if (st.status !== 'open') throw httpError(403, 'That sector is not open for your team.');
+    const band = bandOf(team.grade), layers = layersOf(task, band); if (!layers) throw httpError(400, 'This task has no layers.');
+    const cur = stageOf(team, task); if (solved.has(String(task._id)) || cur >= layers.length) return res.json({ ok: true, correct: true, already: true, stage: layers.length, allClear: true });
+    const answer = String((req.body || {}).output ?? '').slice(0, 3000), target = layers[cur].target;
+    if (ops.fold(answer) !== ops.fold(target)) {
+      const match = ops.matchPct(answer, target), up = (x) => String(x).toUpperCase();
+      const marks = Array.from(answer.slice(0, 300)).map((c, i) => (up(c) === up(target[i] ?? '') ? 1 : 0)).join('');
+      if (!team.demo) await logEv(team, 'wrong', 'info', { task: task.title, layer: cur + 1, station: st.key, answer: answer.slice(0, 200), match });
+      return res.json({ ok: true, correct: false, match, marks, stage: cur });
+    }
+    await TM.updateOne({ _id: team._id }, { $set: { [`cstage.${task._id}`]: cur + 1 } });
+    if (!team.demo) await logEv(team, 'layer', 'info', { task: task.title, n: cur + 1 });
+    res.json({ ok: true, correct: true, stage: cur + 1, allClear: cur + 1 >= layers.length, output: target });
   }));
 
   pub.post('/submit', submitLimit, wrap(async (req, res) => {
@@ -295,6 +334,8 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     if (st.status !== 'open') throw httpError(403, 'That sector is not open for your team.');
     if (solved.has(String(task._id))) return res.json({ ok: true, correct: true, already: true });
     const answer = String((req.body || {}).answer ?? '').slice(0, 3000);
+    const layers = layersOf(task, bandOf(team.grade)); /* a layered task needs every layer unfolded first */
+    if (layers && stageOf(team, task) < layers.length) throw httpError(403, 'Unfold every layer first.');
     const correct = task.type === 'decoder' ? ops.fold(answer) === ops.fold(task.plaintext) : check(task.validation, answer);
     if (!correct) {
       const match = task.type === 'decoder' ? ops.matchPct(answer, task.plaintext) : undefined;
@@ -375,7 +416,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   }));
   pub.post('/demo/restart', submitLimit, wrap(async (req, res) => {
     const { team } = await demoAuth(req);
-    await TM.updateOne({ _id: team._id }, { $set: { solved: [], done: {}, finishedAt: null, createdAt: new Date() } });
+    await TM.updateOne({ _id: team._id }, { $set: { solved: [], done: {}, finishedAt: null, createdAt: new Date() }, $unset: { cstage: '' } });
     res.json({ ok: true });
   }));
 
@@ -453,7 +494,9 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     res.status(201).json({ id: String(r.insertedId) });
   }));
   admin.put('/tasks/:tid', wrap(async (req, res) => {
-    const r = await T.updateOne({ _id: oid(req.params.tid) }, { $set: cleanTask(req.body) });
+    const doc = cleanTask(req.body), old = await T.findOne({ _id: oid(req.params.tid) });
+    if (doc.type === 'decoder' && (req.body || {}).layered === undefined && old) doc.layered = !!old.layered; /* a form that does not know about layers must not switch them off */
+    const r = await T.updateOne({ _id: oid(req.params.tid) }, { $set: doc });
     if (!r.matchedCount) throw httpError(404, 'Task not found.'); res.json({ ok: true });
   }));
   admin.delete('/tasks/:tid', wrap(async (req, res) => {
@@ -488,7 +531,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   admin.put('/teams/:id', wrap(async (req, res) => {
     const t = await TM.findOne({ _id: oid(req.params.id) }); if (!t) throw httpError(404, 'Team not found.');
     const a = (req.body || {}).action, ev = await E.findOne({ _id: t.eventId });
-    if (a === 'reset') await TM.updateOne({ _id: t._id }, { $set: { solved: [], done: {}, finishedAt: null } });
+    if (a === 'reset') await TM.updateOne({ _id: t._id }, { $set: { solved: [], done: {}, finishedAt: null }, $unset: { cstage: '' } });
     else if (a === 'pass') { /* skip a stuck team past their current sector */
       const { stations } = await stationsFor(ev, t), cur = stations.find((s) => s.status === 'open'); if (!cur) throw httpError(400, 'They have finished every sector.');
       await TM.updateOne({ _id: t._id }, { $addToSet: { solved: { $each: cur.tasks.map((x) => x._id) } }, $set: { [`done.${cur.key}`]: new Date() } });
