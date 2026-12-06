@@ -167,13 +167,14 @@ function taskDialog(t, station) {
       /* decoder group */
       const plain = area(t?.plaintext, 'The full secret message players must decode. The checker compares their whole output to this.'), steps = area(t?.steps || 'shift 3', 'One scramble step per line');
       const assist = el('input', { type: 'checkbox' }); assist.checked = t?.assist !== false;
+      const layered = el('input', { type: 'checkbox' }); layered.checked = !!t?.layered;
       const prev = el('div', {}), pbtn = el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: async () => { try { const r = await api('/preview-cipher', { method: 'POST', body: { plaintext: plain.value, steps: steps.value } });
         prev.replaceChildren(el('p', { class: 'steps' }, 'Players will see:'), el('div', { class: 'pre' }, r.cipher), el('p', { class: 'steps' }, 'One possible solution program:'), el('div', { class: 'pre' }, r.solution)); } catch (x) { prev.replaceChildren(el('p', { class: 'bad-t' }, x.message)); } } }, 'Preview cipher & solution');
-      const d = el('div', { class: 'tool' }, field('Secret message', plain), field('Scramble steps (applied in this order)', steps), field('Guided mode: players get a step-by-step coach', assist, 'Recommended for younger players. Shows only the blocks they need and tells them what to tap next.'),
+      const d = el('div', { class: 'tool' }, field('Secret message', plain), field('Scramble steps (applied in this order)', steps), field('Layered mission by grade level', layered, 'On: players pick a grade (K-2, 3-5, 6-9, 10-12) and unfold 3 to 6 layers, each its own block-coding level, using the built-in layers for that grade. The scramble steps below are then ignored. The message cannot contain _ # or @. Off: players solve one scramble made from the steps below.'), field('Guided mode: players get a step-by-step coach', assist, 'Recommended for younger players. Shows only the blocks they need and tells them what to tap next.'),
         el('p', { class: 'steps' }, 'One step per line: ', ...Object.values(meta.rules).map((h) => el('code', {}, h + ' · ')), ' Players write a block program (loops, if/else) that undoes them. Preview shows the solution.'), pbtn, prev);
       const toggle = () => { q.hidden = ty.value !== 'question'; d.hidden = ty.value !== 'decoder'; }; ty.addEventListener('change', toggle); toggle();
       f.replaceChildren(el('div', { class: 'grid2' }, field('Station', st), field('Type', ty)), field('Title', ti), field('Story / briefing', story), q, d, field('Hints', hints));
-      const vals = () => ({ station: st.value, type: ty.value, title: ti.value, story: story.value, hints: hints.value.split('\n'), prompt: prompt.value, widget: wd.value, validation: { mode: mode.value, answers: ans.value.split('\n'), tolerance: tol.value }, plaintext: plain.value, steps: steps.value, assist: assist.checked });
+      const vals = () => ({ station: st.value, type: ty.value, title: ti.value, story: story.value, hints: hints.value.split('\n'), prompt: prompt.value, widget: wd.value, validation: { mode: mode.value, answers: ans.value.split('\n'), tolerance: tol.value }, plaintext: plain.value, steps: steps.value, assist: assist.checked, layered: layered.checked });
       return vals; },
     onSubmit: async (body) => { if (t) await api('/tasks/' + t.id, { method: 'PUT', body }); else await api(`/events/${cur.id}/tasks`, { method: 'POST', body }); toast('Saved.'); tab = 'tasks'; await open(cur.id, 'tasks'); } });
 }
@@ -208,7 +209,8 @@ function describe(e) {
     case 'lens_suspect': return `Possible Google Lens use: ${d.why}.`;
     case 'grade': return `Chose grade level ${['', 'K-2', '3-5', '6-9', '10-12'][d.n] || d.n} for the coding task.`;
     case 'hint': return `Opened hint ${d.n} on ${q(d.task)}.`;
-    case 'wrong': return `Wrong answer on ${q(d.task)}: ${d.answer ? '“' + d.answer + '”' : '(blank)'}${d.match != null ? ` (${d.match}% of the message right)` : ''}`;
+    case 'layer': return `Unfolded layer ${d.n} of ${q(d.task)}.`;
+    case 'wrong': return `Wrong answer on ${q(d.task)}${d.layer ? ' (layer ' + d.layer + ')' : ''}: ${d.answer ? '“' + d.answer + '”' : '(blank)'}${d.match != null ? ` (${d.match}% of the message right)` : ''}`;
     case 'correct': return `Solved ${q(d.task)}.`;
     case 'station_done': return `Finished the ${d.station} sector.`;
     case 'final_wrong': return `Wrong master override: ${d.answer ? '“' + d.answer + '”' : '(blank)'}`;
