@@ -84,11 +84,11 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     } else {
       out.plaintext = str(1200)(b.plaintext); out.steps = str(800)(b.steps);
       if (!out.plaintext) throw httpError(400, 'Write the secret message players must decode.');
-      let prog; try { prog = ops.parseSteps(out.steps); } catch (e) { throw httpError(400, e.message); }
-      if (!prog.length) throw httpError(400, 'Add at least one scramble step.');
-      out.cipher = ops.run(prog, out.plaintext);
+      let rules; try { rules = ops.parseRules(out.steps); } catch (e) { throw httpError(400, e.message); }
+      if (!rules.length) throw httpError(400, 'Add at least one scramble step.');
+      out.cipher = ops.scramble(out.plaintext, rules);
       if (ops.fold(out.cipher) === ops.fold(out.plaintext)) throw httpError(400, 'Those steps do not change the message. Try different ones.');
-      if (ops.fold(ops.run(ops.invert(prog), out.cipher)) !== ops.fold(out.plaintext)) throw httpError(400, 'Those steps cannot be undone. Check them.');
+      if (ops.fold(ops.run(ops.solution(rules), out.cipher)) !== ops.fold(out.plaintext)) throw httpError(400, 'Those steps cannot be undone. Check them.');
     }
     return out;
   }
@@ -193,7 +193,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   const loadEv = async (id) => { const ev = await E.findOne({ _id: oid(id) }); if (!ev) throw httpError(404, 'Event not found.'); return ev; };
   const dupGuard = (e) => { if (e.code === 11000) throw httpError(409, 'That join code is already used by another event.'); throw e; };
 
-  admin.get('/meta', (req, res) => res.json({ stations: STATIONS, ops: Object.fromEntries(Object.entries(ops.DEFS).filter(([, d]) => !d.container).map(([k, d]) => [k, d.label + ': ' + d.desc])) }));
+  admin.get('/meta', (req, res) => res.json({ stations: STATIONS, rules: Object.fromEntries(Object.entries(ops.RULES).map(([k, v]) => [k, v.help])), ops: Object.fromEntries(Object.entries(ops.DEFS).filter(([, d]) => !d.container).map(([k, d]) => [k, d.label + ': ' + d.desc])) }));
 
   admin.get('/events', wrap(async (req, res) => {
     const evs = await E.find().sort({ createdAt: -1 }).toArray();
@@ -237,7 +237,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
 
   const taskDto = ({ _id, eventId, ...t }) => {
     const o = { id: String(_id), ...t };
-    if (t.type === 'decoder') { try { o.solution = ops.stringify(ops.invert(ops.parseSteps(t.steps))); } catch { o.solution = ''; } }
+    if (t.type === 'decoder') { try { o.solution = ops.pretty(ops.solution(ops.parseRules(t.steps))); } catch { o.solution = ''; } }
     return o;
   };
   admin.get('/events/:id/tasks', wrap(async (req, res) => {
@@ -268,7 +268,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   /* Helpers for the task form: preview a cipher, and test answer rules without leaving the page. */
   admin.post('/preview-cipher', wrap(async (req, res) => {
     const t = cleanTask({ station: 'coding', type: 'decoder', title: 'x', ...(req.body || {}) });
-    res.json({ cipher: t.cipher, solution: ops.stringify(ops.invert(ops.parseSteps(t.steps))) });
+    res.json({ cipher: t.cipher, solution: ops.pretty(ops.solution(ops.parseRules(t.steps))) });
   }));
   admin.post('/test-answer', wrap(async (req, res) => {
     const b = req.body || {}, v = cleanTask({ station: 'coding', type: 'question', title: 'x', prompt: 'x', validation: b.validation }).validation;
