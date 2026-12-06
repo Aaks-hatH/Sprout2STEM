@@ -45,10 +45,10 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     if (await E.countDocuments() > 0) return;
     const ev = (await E.insertOne(newEvent({ title: 'Rogue AI', code: 'ROGUE' }))).insertedId;
     const demo = cleanTask({ station: 'coding', type: 'decoder', title: 'Decrypt the core transmission',
-      story: 'The rogue AI scrambled its last message in four passes. Build a decoder out of blocks that undoes every pass, in the right order, until the full message reads clearly. Then transmit it to the core.',
-      hints: ['Four passes were used. Undo them in the opposite order they were applied.', 'Two of the passes are mirror-style: doing them twice gets you back where you started.', 'The alphabet was rotated by a small number. A shift block with a negative number rotates it back.'],
-      plaintext: 'SYSTEM OVERRIDE ACCEPTED. I HAVE LOCKED EVERY DOOR IN THE BUILDING. THE ONLY WAY OUT IS TO PROVE YOU ARE SMARTER THAN ME. START WITH THE CODE.',
-      steps: 'reverseWords\nshift 3\natbash\nreverse' });
+      story: 'The rogue AI scrambled its last message in two steps. First it flipped the whole message backwards. Then it moved every letter forward 3 spots in the alphabet. Build a decoder that undoes both steps, last step first. Then transmit it to the core.',
+      hints: ['The AI did two things: it flipped the text, then shifted every letter forward 3. To undo them, go backwards: shift the letters back first, then flip the text.', 'Inside the loop, tap \"shift ch by\" and change the number to -3. Leave \"add ch to output\" at the bottom of the loop.', 'After the loop, tap \"reverse the whole text\". The order matters: the loop first, the reverse second.'],
+      plaintext: 'I HAVE LOCKED EVERY DOOR. SOLVE MY PUZZLES TO ESCAPE.',
+      steps: 'reverse\nshift 3' });
     const ph = (station, i) => ({ station, type: 'question', title: `Placeholder ${STATIONS[i].name} task`, story: 'Replace this in the admin page. Answer: placeholder', prompt: 'Type the word "placeholder".', validation: { mode: 'text', answers: ['placeholder'] }, hints: [] });
     const docs = [demo, ...STATIONS.slice(1).map((s, i) => cleanTask(ph(s.key, i + 1)))].map((d, i) => ({ ...d, eventId: ev, order: i }));
     await T.insertMany(docs);
