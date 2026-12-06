@@ -8,7 +8,7 @@ const path = require('path');
 const vm = require('vm');
 const rateLimit = require('express-rate-limit');
 const ops = require('./public/rogue-ai/ops.js');
-const { sectorTasks, oldSets } = require('./rogue-tasks');
+const { sectorTasks, oldScience } = require('./rogue-tasks');
 
 const STATIONS = [
   { key: 'coding', name: 'Coding', sector: 'Core Sector' },
@@ -19,7 +19,7 @@ const STATIONS = [
 ];
 const KEYS = STATIONS.map((s) => s.key);
 const TYPES = ['decoder', 'question'];
-const WIDGETS = ['dna', 'logic', 'echo', 'grow', 'vault']; /* interactive helpers a question can show; drawn by public/rogue-ai/widgets.js */
+const WIDGETS = ['dna', 'logic', 'echo']; /* interactive helpers a question can show; drawn by public/rogue-ai/widgets.js */
 const MODES = ['text', 'exact', 'number', 'contains', 'regex'];
 const str = (max) => (v) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const strList = (max, n) => (v) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split('\n') : []).map(str(max)).filter(Boolean).slice(0, n);
@@ -55,8 +55,9 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       hints: ['A became D, B became E, C became F. To undo it, move every letter back 3.', 'Tap the glowing \"shift ch by\" block, then type -3 in its box.', 'When the green box reads like English, press Transmit to core.'],
       plaintext: 'I HAVE LOCKED EVERY DOOR. FIND THE KEY TO ESCAPE.',
       steps: 'shift 3' });
-        const ph = (station, i) => ({ station, type: 'question', title: `Placeholder ${STATIONS[i].name} task`, story: 'Replace this in the admin page. Answer: placeholder', prompt: 'Type the word "placeholder".', validation: { mode: 'text', answers: ['placeholder'] }, hints: [] });
-    const docs = [...sectorTasks.coding.map(cleanTask), demo, ...sectorTasks.science.map(cleanTask), ...sectorTasks.math.map(cleanTask), ...sectorTasks.logic.map(cleanTask), ...sectorTasks.fun.map(cleanTask)].map((d, i) => ({ ...d, eventId: ev, order: i }));
+    /* Math is left as a placeholder on purpose, until its task is written. */
+    const ph = (station, i) => ({ station, type: 'question', title: `Placeholder ${STATIONS[i].name} task`, story: 'Replace this in the admin page. Answer: placeholder', prompt: 'Type the word "placeholder".', validation: { mode: 'text', answers: ['placeholder'] }, hints: [] });
+    const docs = [demo, ...sectorTasks.science.map(cleanTask), cleanTask(ph('math', 2)), ...sectorTasks.logic.map(cleanTask), ...sectorTasks.fun.map(cleanTask)].map((d, i) => ({ ...d, eventId: ev, order: i }));
     await T.insertMany(docs);
     console.log('Seeded Rogue AI demo event (join code ROGUE)');
   }
@@ -65,25 +66,22 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
      Only a sector whose tasks are all still placeholders is touched, so anything an admin has written is never overwritten. */
   async function upgradePlaceholders() {
     const ev = await E.findOne({ code: 'ROGUE' }); if (!ev) return;
-    const sameSet = (list, titles) => list.length === titles.length && titles.every((x) => list.some((t) => t.title === x));
     for (const [station, defs] of Object.entries(sectorTasks)) {
       const list = await T.find({ eventId: ev._id, station }).sort({ order: 1 }).toArray();
-      if (!list.length) continue;
-      /* Coding: the cipher decoder stays as the last task. The lessons are slotted in before it, only if it is still alone. */
-      if (station === 'coding') {
-        if (!(oldSets.coding || []).some((titles) => sameSet(list, titles))) continue;
-        const first = list[0].order || 0;
-        await T.insertMany(defs.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: first - (defs.length - i) / 100 })));
-        console.log('Rogue AI: added the coding lessons to the demo event');
-        continue;
-      }
-      /* Other sectors: swap in the new tasks only if every task is a placeholder or an untouched earlier version. */
-      const isOld = (oldSets[station] || []).some((titles) => sameSet(list, titles));
-      if (!(isOld || list.every((t) => /^Placeholder /.test(t.title || '')))) continue;
+      if (!list.length || !list.every((t) => /^Placeholder /.test(t.title || ''))) continue;
       const base = Math.min(...list.map((t) => t.order || 0));
       await T.deleteMany({ _id: { $in: list.map((t) => t._id) } });
       await T.insertMany(defs.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: base + i })));
       console.log(`Rogue AI: loaded the ${station} tasks into the demo event`);
+    }
+    /* The first, harder Science tasks are swapped for the gentler ones, but only if nobody has edited them. */
+    const sci = await T.find({ eventId: ev._id, station: 'science' }).sort({ order: 1 }).toArray();
+    const isOld = sci.length === 5 && sci.every((t, i) => t.title === oldScience.titles[i]) && oldScience.answers.every((a, i) => ((sci[i].validation || {}).answers || [])[0] === a);
+    if (isOld) {
+      const base = Math.min(...sci.map((t) => t.order || 0));
+      await T.deleteMany({ _id: { $in: sci.map((t) => t._id) } });
+      await T.insertMany(sectorTasks.science.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: base + i })));
+      console.log('Rogue AI: replaced the Science tasks with the easier version');
     }
   }
 
@@ -182,30 +180,22 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   const effEv = (ev, team) => (team.demo ? { ...ev, status: 'live', startedAt: team.createdAt, endedAt: null } : ev);
   const demoAnswer = (t) => (t.type === 'decoder' ? t.plaintext : t.solution || (t.validation && t.validation.mode !== 'regex' ? (t.validation.answers || [])[0] : '') || '');
   /* ---------- Grade levels for the coding task ----------
-     1 = K-2 (one layer, full coach)   2 = grades 3-5 (the steps as written, coach)
-     3 = grades 6-9 (+ words reversed, coach shows the steps but does not do them)   4 = grades 10-12 (+ spaces swapped for _, coach gives only the next step)
-     The answer is always the same message, so any level solves the task. Only the scrambling and the help change. */
+     The puzzle is the same for everyone (the steps written in admin, "shift 3" in the demo). The grade only changes how much help the coach gives:
+     1 = K-2 full coach with "Do this step for me"   2 = grades 3-5 full coach   3 = grades 6-9 coach lists the steps, you build them   4 = grades 10-12 coach only gives the next step. */
   const bandOf = (g) => { const n = parseInt(g, 10); return n >= 1 && n <= 4 ? n : 0; };
-  const rulesFor = (t, band) => {
-    const base = ops.parseRules(t.steps);
-    if (band === 1) return base.slice(0, 1);
-    if (band === 3) return [...base, { r: 'reverseWords' }];
-    if (band === 4) return [...base, { r: 'reverseWords' }, { r: 'spaceTo', c: '_' }];
-    return base;
-  };
+  const rulesFor = (t) => ops.parseRules(t.steps);
   const HELP = { 0: 'full', 1: 'full', 2: 'full', 3: 'steps', 4: 'short' };
-  const LEVEL_NOTE = { 3: 'Heads up: this one has an extra layer. The words are also written backwards.', 4: 'Heads up: more than one scrambling layer was used, and the spaces were swapped for a symbol. Undo the last layer first.' };
   const decoderFor = (t, band) => {
     if (t.type !== 'decoder' || !band) return { cipher: t.cipher || '', guide: undefined, help: 'full' };
     let rules; try { rules = rulesFor(t, band); } catch { return { cipher: t.cipher || '', guide: undefined, help: 'full' }; }
-    const cipher = ops.scramble(t.plaintext, rules);
+    const cipher = t.cipher || '';
     const help = t.assist === false ? 'none' : HELP[band];
     return { cipher, guide: help === 'none' ? undefined : ops.solution(rules), help };
   };
   const guideOf = (t) => { if (t.type !== 'decoder' || t.assist === false) return undefined; try { return ops.solution(ops.parseRules(t.steps)); } catch { return undefined; } };
   const pubTask = (t, solved, demo, grade) => {
     const band = bandOf(grade), d = t.type === 'decoder' && band ? decoderFor(t, band) : { cipher: t.cipher || '', guide: guideOf(t), help: 'full' };
-    const hints = [...(t.hints || [])]; if (t.type === 'decoder' && LEVEL_NOTE[band]) hints.push(LEVEL_NOTE[band]);
+    const hints = t.hints || [];
     return { id: String(t._id), type: t.type, title: t.title, story: t.story || '', hints, prompt: t.prompt || '', widget: t.widget || '', cipher: d.cipher, guide: d.guide, help: d.help, needsGrade: t.type === 'decoder' && !band, solved, demoAnswer: demo ? demoAnswer(t) : undefined };
   };
   async function board(ev) {
