@@ -172,18 +172,18 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   const demoAnswer = (t) => (t.type === 'decoder' ? t.plaintext : t.solution || (t.validation && t.validation.mode !== 'regex' ? (t.validation.answers || [])[0] : '') || '');
   /* ---------- Grade levels for the coding task ----------
      1 = K-2 (one layer, full coach)   2 = grades 3-5 (the steps as written, coach)
-     3 = grades 6-8 (+ words reversed, short coach)   4 = grades 9-12 (+ even letters shifted, no coach, hints only)
+     3 = grades 6-9 (+ words reversed, coach shows the steps but does not do them)   4 = grades 10-12 (+ spaces swapped for _, coach gives only the next step)
      The answer is always the same message, so any level solves the task. Only the scrambling and the help change. */
   const bandOf = (g) => { const n = parseInt(g, 10); return n >= 1 && n <= 4 ? n : 0; };
   const rulesFor = (t, band) => {
     const base = ops.parseRules(t.steps);
     if (band === 1) return base.slice(0, 1);
     if (band === 3) return [...base, { r: 'reverseWords' }];
-    if (band === 4) return [...base, { r: 'reverseWords' }, { r: 'shiftEven', n: 4 }];
+    if (band === 4) return [...base, { r: 'reverseWords' }, { r: 'spaceTo', c: '_' }];
     return base;
   };
-  const HELP = { 0: 'full', 1: 'full', 2: 'full', 3: 'short', 4: 'none' };
-  const LEVEL_NOTE = { 3: 'Heads up: this one has an extra layer. The words are also written backwards.', 4: 'Heads up: more than one scrambling layer was used. Undo the last one first.' };
+  const HELP = { 0: 'full', 1: 'full', 2: 'full', 3: 'steps', 4: 'short' };
+  const LEVEL_NOTE = { 3: 'Heads up: this one has an extra layer. The words are also written backwards.', 4: 'Heads up: more than one scrambling layer was used, and the spaces were swapped for a symbol. Undo the last layer first.' };
   const decoderFor = (t, band) => {
     if (t.type !== 'decoder' || !band) return { cipher: t.cipher || '', guide: undefined, help: 'full' };
     let rules; try { rules = rulesFor(t, band); } catch { return { cipher: t.cipher || '', guide: undefined, help: 'full' }; }
