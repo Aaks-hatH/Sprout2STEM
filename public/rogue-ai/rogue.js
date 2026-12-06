@@ -34,7 +34,8 @@ function beep(freqs, dur = 0.12, type = 'square') {
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); let t = actx.currentTime;
     freqs.forEach((f) => { const o = actx.createOscillator(), g = actx.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur); o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur); t += dur * 0.9; }); } catch { /* sound is optional */ }
 }
-const sfx = { ok: () => beep([520, 780, 1040], 0.1, 'triangle'), bad: () => beep([180, 120], 0.16, 'sawtooth'), win: () => beep([523, 659, 784, 1046, 1318], 0.14, 'triangle') };
+const FX = window.RogueFX; /* cinematic effects, see fx.js */
+const sfx = { ok: () => beep([520, 780, 1040], 0.1, 'triangle'), bad: () => { beep([180, 120], 0.16, 'sawtooth'); FX.miss(); }, win: () => beep([523, 659, 784, 1046, 1318], 0.14, 'triangle') };
 
 
 /* ---------- Story: lines that pop up one at a time, chapter scenes, the timeline ---------- */
@@ -63,6 +64,7 @@ function cinema(key, ch) {
 /* Play a sector's opening scene the first time a team reaches it. */
 function maybeChapter() {
   if (!S || !S.team || S.event.status !== 'live' || S.team.finishedAt || document.querySelector('.overlay')) return;
+  if (!seen().includes('boss')) { markSeen('boss'); FX.bossIntro().then(() => maybeChapter()); return; }
   const open = S.stations.find((x) => x.status === 'open'), key = open ? open.key : S.team.allDone ? 'final' : null;
   if (!key || seen().includes(key) || !chOf(key).scene) return;
   markSeen(key); cinema(key, chOf(key));
@@ -89,14 +91,15 @@ function scramble(el, word) {
 }
 /* ---------- Join ---------- */
 function renderJoin(code = '') {
-  spectate = ''; const err = h('p', { class: 'err', role: 'alert' });
+  spectate = ''; FX.scene('join'); const err = h('p', { class: 'err', role: 'alert' });
   const codeIn = h('input', { class: 'in', id: 'code', value: code, placeholder: 'ROGUE', maxlength: 12, autocomplete: 'off', required: true });
   const teamIn = h('input', { class: 'in', id: 'team', placeholder: 'The Debuggers', maxlength: 30, autocomplete: 'off', required: true });
   const go = h('button', { class: 'btn', type: 'submit' }, 'Breach the system');
-  mount(h('main', { class: 'center' }, h('div', { class: 'card panel' }, eye(), h('span', { class: 'tag' }, '⚠ containment breach detected'), title('ROGUE AI'),
+  mount(h('main', { class: 'center' }, h('div', { class: 'card panel' }, eye(), h('span', { class: 'tag' }, '⚠ containment breach detected'), FX.ticker(), title('ROGUE AI'),
     pops('join', ['The facility AI has locked every door.', 'Five sectors. Five fragments.', 'One way out.'].map((t) => h('p', { class: 'lede' }, t)), 2.4),
+    FX.status(),
     h('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; go.disabled = true;
-      try { const d = await api('/join', { code: codeIn.value, team: teamIn.value }); token = d.token; localStorage.setItem('rogue_team', token); localStorage.setItem('rogue_code', d.code); sfx.ok(); await refresh(true); }
+      try { const d = await api('/join', { code: codeIn.value, team: teamIn.value }); token = d.token; localStorage.setItem('rogue_team', token); localStorage.setItem('rogue_code', d.code); sfx.ok(); FX.prime(); const cine = FX.breach(teamIn.value.trim()); await refresh(true); await cine; maybeChapter(); }
       catch (x) { err.textContent = x.message; sfx.bad(); } finally { go.disabled = false; } } },
       h('label', { class: 'lab', for: 'code' }, 'Event code', codeIn), h('label', { class: 'lab', for: 'team' }, 'Team name', teamIn), err, go, h('p', { class: 'mute mon-note' }, '👁 This event is monitored. Leaving the page, copying, screenshots and similar activity are logged for the host.')),
     h('button', { class: 'link', type: 'button', onclick: () => { const c = codeIn.value.trim(); if (!c) { err.textContent = 'Enter the event code first.'; return; } location.hash = 'watch=' + encodeURIComponent(c); startSpectate(c); } }, 'Just watch the live board'))));
@@ -104,7 +107,7 @@ function renderJoin(code = '') {
 
 /* ---------- Spectator ---------- */
 async function startSpectate(code) {
-  spectate = code; const draw = async () => {
+  spectate = code; FX.scene('game'); const draw = async () => {
     try { S = await api('/state?code=' + encodeURIComponent(code)); offset = +new Date(S.now) - Date.now();
       mount(h('div', { class: 'hud' }, h('span', { class: 'brand' }, h('i'), 'ROGUE//AI'), h('span', { class: 'grow' }), h('span', { class: 'chip' }, S.event.title), h('span', { id: 'timer' }), muteBtn()),
         h('main', { class: 'center' }, h('div', { class: 'card panel' }, h('h2', {}, 'Live board'), h('span', { class: 'mute' }, S.event.status === 'live' ? 'Event in progress' : S.event.status === 'ended' ? 'Event ended' : 'Waiting to start'), boardEl(S.board), h('button', { class: 'link', onclick: () => { location.hash = ''; spectate = ''; renderJoin(code); } }, '← Back'))));
@@ -115,10 +118,12 @@ async function startSpectate(code) {
 }
 
 /* ---------- Main refresh + render ---------- */
+let lastTeams = null;
 async function refresh(force) {
   if (!token || spectate) return;
   try {
     S = await api('/state'); offset = +new Date(S.now) - Date.now();
+    if (S.event.status === 'lobby' && lastTeams != null && S.board.length > lastTeams) FX.ping(); lastTeams = S.board.length;
     if (S.team && !S.team.demo && window.RogueIntegrity) window.RogueIntegrity.start(() => token);
     const sig = JSON.stringify([S.event.status, S.event.startedAt, S.team.finishedAt, S.team.allDone, S.stations.map((s) => [s.status, s.solved, s.total, s.tasks.length])]);
     const ss = JSON.stringify(S.stations.map((s) => s.status));
@@ -131,9 +136,10 @@ async function refresh(force) {
 const stOf = (k) => S.stations.find((s) => s.key === k);
 function renderGame() {
   const ev = S.event, tm = S.team;
+  FX.scene(tm.finishedAt ? 'win' : ev.status === 'lobby' ? 'lobby' : 'game');
   if (tm.finishedAt) return renderVictory();
   if (ev.status === 'lobby') return mount(hud(), h('main', { class: 'center' }, h('div', { class: 'card panel' }, eye(), h('span', { class: 'tag' }, `${ST.prologue.time}   standing by`), title(ST.prologue.title),
-    pops('lobby', ST.prologue.lines.map((t) => h('p', { class: 'lede' }, t)), 2), h('p', { class: 'ok' }, `Team ${tm.name} is registered.`), h('p', { class: 'mute mon-note' }, '👁 This event is monitored. Leaving the page, copying, screenshots and similar activity are logged for the host.'), h('p', { class: 'mute' }, h('span', { class: 'blink' }, '█'), ' Waiting for the host to start the mission…'), h('h3', { class: 'mute' }, `${S.board.length} team${S.board.length === 1 ? '' : 's'} connected`), boardEl(S.board, tm.name))));
+    pops('lobby', ST.prologue.lines.map((t) => h('p', { class: 'lede' }, t)), 2), FX.lobby(), h('p', { class: 'ok' }, `Team ${tm.name} is registered.`), h('p', { class: 'mute mon-note' }, '👁 This event is monitored. Leaving the page, copying, screenshots and similar activity are logged for the host.'), h('p', { class: 'mute' }, h('span', { class: 'blink' }, '█'), ' Waiting for the host to start the mission…'), h('h3', { class: 'mute' }, `${S.board.length} team${S.board.length === 1 ? '' : 's'} connected`), boardEl(S.board, tm.name))));
   if (ev.status === 'ended') return mount(hud(), h('main', { class: 'center' }, h('div', { class: 'card panel' }, eye(), h('span', { class: 'tag' }, 'containment lost'), title('TIME'), h('p', {}, 'The event has ended. Thanks for playing!'), boardEl(S.board, tm.name))));
   /* playing */
   if (!viewKey || (viewKey !== 'final' && stOf(viewKey).status === 'locked')) viewKey = S.stations.find((s) => s.status === 'open')?.key || 'final';
@@ -142,7 +148,8 @@ function renderGame() {
     h('button', { class: `node c-${n.key === 'final' ? 'logic' : n.key} ${n.status}${viewKey === n.key ? ' view' : ''}`, type: 'button', 'aria-label': `${n.label}: ${n.status}`, onclick: () => { if (n.status === 'locked') { toast('Sealed. Finish the previous sector first.'); sfx.bad(); return; } viewKey = n.key; renderGame(); } },
       h('span', { class: 'dot' }, n.status === 'locked' ? '' : GLYPH[n.key]), h('span', { class: 'nt' }, n.status === 'locked' ? '██:██:██' : chOf(n.key).time || ''), h('span', { class: 'nn' }, n.status === 'locked' ? 'Sealed' : chOf(n.key).title || n.label))]));
   const slots = h('footer', { class: 'slots' }, S.stations.map((s) => h('div', { class: `slot c-${s.key}${s.word ? ' got' : ''}` }, h('small', {}, s.name), s.word || '▮▮▮▮▮')));
-  mount(hud(), track, h('div', { class: 'main' }, h('section', { class: 'stage' }, stage()), h('aside', { class: 'side' }, h('div', { class: 'panel' }, h('h3', {}, 'Incident log'), logEl()), h('div', { class: 'panel' }, h('h3', {}, 'Live board'), boardEl(S.board, tm.name)))), slots);
+  const hp = tm.finishedAt ? 0 : Math.round(100 * (1 - S.stations.filter((s) => s.status === 'done').length / (S.stations.length + 1)));
+  mount(hud(), FX.bossBar(hp), track, h('div', { class: 'main' }, h('section', { class: 'stage' }, stage()), h('aside', { class: 'side' }, h('div', { class: 'panel' }, h('h3', {}, 'Incident log'), logEl()), h('div', { class: 'panel' }, h('h3', {}, 'Live board'), boardEl(S.board, tm.name)))), slots);
   maybeChapter();
   tick();
 }
@@ -191,7 +198,7 @@ function stage() {
   return [head, tasks.length > 1 ? h('div', { class: `tabs c-${st.key}` }, tasks.map((x, i) => h('button', { type: 'button', 'aria-pressed': i === taskIdx[st.key], onclick: () => { taskIdx[st.key] = i; renderGame(); } }, `${x.solved ? '✔ ' : ''}Task ${i + 1}`))) : null, beatEl, storyEl, panel];
 }
 async function afterCorrect(res) {
-  sfx.ok(); viewKey = null;
+  sfx.ok(); FX.hit(); viewKey = null;
   if (res.stationDone) showReveal(res.station, res.word); /* the fragment first; the next scene plays when it is closed */
   await refresh(true);
 }
@@ -401,7 +408,7 @@ function showReveal(key, word) {
 function renderVictory() {
   const tm = S.team; mount(hud(), h('main', { class: 'center' }, h('div', { class: 'card panel vict' }, eye(), h('span', { class: 'tag' }, `${ST.epilogue.time}   override accepted`), title(ST.epilogue.title),
     pops('epilogue', ST.epilogue.lines.map((t) => h('p', { class: 'lede' }, t)), 2), pops('epilogue2', [h('p', { class: 'lede' }, tm.winMessage), h('p', { class: 'mute' }, 'Your time'), h('div', { class: 'big-time' }, fmt(tm.elapsed)), h('h3', {}, 'Final board'), boardEl(S.board, tm.name)], ST.epilogue.lines.length + 2))));
-  if (!renderVictory.done) { renderVictory.done = true; sfx.win(); }
+  if (!renderVictory.done) { renderVictory.done = true; if (!seen().includes('down')) { markSeen('down'); FX.bossDown(); } else sfx.win(); }
 }
 /* ---------- Boot ---------- */
 const watch = (location.hash.match(/watch=([A-Za-z0-9]+)/) || [])[1], demoKey = new URLSearchParams(location.search).get('demo');
