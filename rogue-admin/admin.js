@@ -131,7 +131,7 @@ async function renderTasks() {
   $('#pane').replaceChildren(...meta.stations.map((s, i) => {
     const list = tasks.filter((t) => t.station === s.key);
     return el('section', { class: 'sta' }, el('h3', {}, `${i + 1}. ${s.name}`, el('small', {}, `${s.sector} · word: ${cur.words?.[s.key] || '(not set)'}`), el('span', { class: 'grow' }), el('button', { class: 'btn btn--sm', type: 'button', onclick: () => taskDialog(null, s.key) }, '+ Add task')),
-      list.length ? list.map((t, j) => el('div', { class: 'trow' }, el('div', { class: 'main' }, el('b', {}, t.title), badge(t.type === 'decoder' ? 'Code decoder' : 'Question', t.type === 'decoder' ? 'ok' : 'warn'),
+      list.length ? list.map((t, j) => el('div', { class: 'trow' }, el('div', { class: 'main' }, el('b', {}, t.title), badge(t.type === 'decoder' ? 'Coding decoder' : 'Question', t.type === 'decoder' ? 'ok' : 'warn'),
         el('small', {}, t.type === 'question' ? `Answer (${t.validation.mode}): ${t.validation.answers.join(' | ')}` : `Secret: ${t.plaintext.slice(0, 80)}${t.plaintext.length > 80 ? '…' : ''}`)),
         el('div', { class: 'btns' }, el('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Move up', disabled: j === 0, onclick: () => moveTask(t, 'up') }, '▲'), el('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Move down', disabled: j === list.length - 1, onclick: () => moveTask(t, 'down') }, '▼'),
           el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => taskDialog(t) }, 'Edit'),
@@ -143,7 +143,7 @@ async function moveTask(t, dir) { try { await api(`/tasks/${t.id}/move`, { metho
 function taskDialog(t, station) {
   dialog({ title: t ? 'Edit task' : 'New task', hint: 'A sector is finished when a team solves every task in it. Then they are shown that sector\'s word.',
     build: (f) => {
-      const st = select(meta.stations.map((s) => [s.key, s.name]), t?.station || station || 'coding'), ty = select([['question', 'Question with an answer'], ['decoder', 'Code decoder (block-coding cipher)']], t?.type || 'question');
+      const st = select(meta.stations.map((s) => [s.key, s.name]), t?.station || station || 'coding'), ty = select([['question', 'Question with an answer'], ['decoder', 'Coding: write a block program to decode a message']], t?.type || 'question');
       const ti = text(t?.title, 120), story = area(t?.story, 'The story or instructions players read first.'), hints = area((t?.hints || []).join('\n'), 'One hint per line (optional, up to 5). Players reveal them one at a time.');
       /* question group */
       const prompt = area(t?.prompt, 'The exact question players answer.'), mode = select([['text', 'Text (ignore case, spaces and punctuation)'], ['exact', 'Exact match (case sensitive)'], ['number', 'Number (with tolerance)'], ['contains', 'Contains the phrase'], ['regex', 'Regular expression']], t?.validation?.mode || 'text');
@@ -152,11 +152,11 @@ function taskDialog(t, station) {
       const q = el('div', { class: 'tool' }, field('Question', prompt), field('How to check', mode), field('Accepted answers', ans, 'Add every spelling you want to accept.'), field('Tolerance (number mode only)', tol), el('div', { class: 'bar' }, testIn, testBtn, testOut));
       testIn.setAttribute('placeholder', 'Try an answer…'); testIn.setAttribute('aria-label', 'Try an answer');
       /* decoder group */
-      const plain = area(t?.plaintext, 'The full secret message players must decode. The checker compares their whole output to this.'), steps = area(t?.steps || 'reverseWords\nshift 3\natbash\nreverse', 'One scramble step per line');
+      const plain = area(t?.plaintext, 'The full secret message players must decode. The checker compares their whole output to this.'), steps = area(t?.steps || 'shiftEven 4\nspaceTo _\nreverse', 'One scramble step per line');
       const prev = el('div', {}), pbtn = el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: async () => { try { const r = await api('/preview-cipher', { method: 'POST', body: { plaintext: plain.value, steps: steps.value } });
-        prev.replaceChildren(el('p', { class: 'steps' }, 'Players will see:'), el('div', { class: 'pre' }, r.cipher), el('p', { class: 'steps' }, 'Solution (what they need to build, top to bottom):'), el('div', { class: 'pre' }, r.solution)); } catch (x) { prev.replaceChildren(el('p', { class: 'bad-t' }, x.message)); } } }, 'Preview cipher & solution');
+        prev.replaceChildren(el('p', { class: 'steps' }, 'Players will see:'), el('div', { class: 'pre' }, r.cipher), el('p', { class: 'steps' }, 'One possible solution program:'), el('div', { class: 'pre' }, r.solution)); } catch (x) { prev.replaceChildren(el('p', { class: 'bad-t' }, x.message)); } } }, 'Preview cipher & solution');
       const d = el('div', { class: 'tool' }, field('Secret message', plain), field('Scramble steps (applied in this order)', steps),
-        el('p', { class: 'steps' }, 'Steps: ', ...Object.entries(meta.ops).map(([k]) => el('code', {}, k + ' ')), '— e.g. ', el('code', {}, 'shift 3'), ', ', el('code', {}, 'swap E T'), '. Players must undo them in reverse order.'), pbtn, prev);
+        el('p', { class: 'steps' }, 'One step per line: ', ...Object.values(meta.rules).map((h) => el('code', {}, h + ' · ')), ' Players write a block program (loops, if/else) that undoes them. Preview shows the solution.'), pbtn, prev);
       const toggle = () => { q.hidden = ty.value !== 'question'; d.hidden = ty.value !== 'decoder'; }; ty.addEventListener('change', toggle); toggle();
       f.replaceChildren(el('div', { class: 'grid2' }, field('Station', st), field('Type', ty)), field('Title', ti), field('Story / briefing', story), q, d, field('Hints', hints));
       const vals = () => ({ station: st.value, type: ty.value, title: ti.value, story: story.value, hints: hints.value.split('\n'), prompt: prompt.value, validation: { mode: mode.value, answers: ans.value.split('\n'), tolerance: tol.value }, plaintext: plain.value, steps: steps.value });
