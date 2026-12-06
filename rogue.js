@@ -42,6 +42,13 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   const E = db.collection('rogue_events'), T = db.collection('rogue_tasks'), TM = db.collection('rogue_teams'), L = db.collection('rogue_log');
   const rand = (n) => crypto.randomBytes(n).toString('hex');
 
+  /* The Coding sector's task: undo a shift-by-3 cipher with blocks (for each character, shift, add to output). */
+  const codingDecoder = () => cleanTask({ station: 'coding', type: 'decoder', title: 'Decrypt the core transmission', assist: true,
+      story: 'The rogue AI hid its message by moving every letter forward 3 spots in the alphabet. Your job is to move every letter back 3 spots. Follow your coach, one step at a time. Then transmit the message to the core.',
+      hints: ['A became D, B became E, C became F. To undo it, move every letter back 3.', 'Tap the glowing \"shift ch by\" block, then type -3 in its box.', 'When the green box reads like English, press Transmit to core.'],
+      plaintext: 'I HAVE LOCKED EVERY DOOR. FIND THE KEY TO ESCAPE.',
+      steps: 'shift 3' });
+
   async function init() {
     await Promise.all([
       E.createIndex({ code: 1 }, { unique: true }), T.createIndex({ eventId: 1, station: 1, order: 1 }),
@@ -50,11 +57,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     ]);
     if (await E.countDocuments() > 0) return upgradePlaceholders();
     const ev = (await E.insertOne(newEvent({ title: 'Rogue AI', code: 'ROGUE' }))).insertedId;
-    const demo = cleanTask({ station: 'coding', type: 'decoder', title: 'Decrypt the core transmission', assist: true,
-      story: 'The rogue AI hid its message by moving every letter forward 3 spots in the alphabet. Your job is to move every letter back 3 spots. Follow your coach, one step at a time. Then transmit the message to the core.',
-      hints: ['A became D, B became E, C became F. To undo it, move every letter back 3.', 'Tap the glowing \"shift ch by\" block, then type -3 in its box.', 'When the green box reads like English, press Transmit to core.'],
-      plaintext: 'I HAVE LOCKED EVERY DOOR. FIND THE KEY TO ESCAPE.',
-      steps: 'shift 3' });
+    const demo = codingDecoder();
     /* Math is left as a placeholder on purpose, until its task is written. */
     const ph = (station, i) => ({ station, type: 'question', title: `Placeholder ${STATIONS[i].name} task`, story: 'Replace this in the admin page. Answer: placeholder', prompt: 'Type the word "placeholder".', validation: { mode: 'text', answers: ['placeholder'] }, hints: [] });
     const docs = [demo, ...sectorTasks.science.map(cleanTask), cleanTask(ph('math', 2)), ...sectorTasks.logic.map(cleanTask), ...sectorTasks.fun.map(cleanTask)].map((d, i) => ({ ...d, eventId: ev, order: i }));
@@ -73,6 +76,19 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       await T.deleteMany({ _id: { $in: list.map((t) => t._id) } });
       await T.insertMany(defs.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: base + i })));
       console.log(`Rogue AI: loaded the ${station} tasks into the demo event`);
+    }
+    /* One-time reset of the Coding sector to the single decoder task (shift by 3). The old Coding tasks are copied to
+       the rogue_tasks_backup collection first, so nothing is lost. It runs once; after that, admin edits are never touched. */
+    if (!ev.codingResetDone) {
+      const cd = await T.find({ eventId: ev._id, station: 'coding' }).sort({ order: 1 }).toArray();
+      if (!(cd.length === 1 && cd[0].type === 'decoder')) {
+        if (cd.length) await db.collection('rogue_tasks_backup').insertMany(cd.map((t) => ({ ...t, backedUpAt: new Date() })));
+        const base = cd.length ? Math.min(...cd.map((t) => t.order || 0)) : -1;
+        if (cd.length) await T.deleteMany({ _id: { $in: cd.map((t) => t._id) } });
+        await T.insertOne({ ...codingDecoder(), eventId: ev._id, order: base });
+        console.log(`Rogue AI: replaced ${cd.length} Coding task(s) with the decoder task (old ones saved in rogue_tasks_backup)`);
+      }
+      await E.updateOne({ _id: ev._id }, { $set: { codingResetDone: true } });
     }
     /* The first, harder Science tasks are swapped for the gentler ones, but only if nobody has edited them. */
     const sci = await T.find({ eventId: ev._id, station: 'science' }).sort({ order: 1 }).toArray();
