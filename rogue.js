@@ -19,7 +19,7 @@ const STATIONS = [
 ];
 const KEYS = STATIONS.map((s) => s.key);
 const TYPES = ['decoder', 'question'];
-const WIDGETS = ['dna', 'logic', 'echo']; /* interactive helpers a question can show; drawn by public/rogue-ai/widgets.js */
+const WIDGETS = ['dna', 'logic', 'echo', 'grow', 'vault']; /* interactive helpers a question can show; drawn by public/rogue-ai/widgets.js */
 const MODES = ['text', 'exact', 'number', 'contains', 'regex'];
 const str = (max) => (v) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const strList = (max, n) => (v) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split('\n') : []).map(str(max)).filter(Boolean).slice(0, n);
@@ -55,9 +55,8 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       hints: ['A became D, B became E, C became F. To undo it, move every letter back 3.', 'Tap the glowing \"shift ch by\" block, then type -3 in its box.', 'When the green box reads like English, press Transmit to core.'],
       plaintext: 'I HAVE LOCKED EVERY DOOR. FIND THE KEY TO ESCAPE.',
       steps: 'shift 3' });
-    /* Math is left as a placeholder on purpose, until its task is written. */
-    const ph = (station, i) => ({ station, type: 'question', title: `Placeholder ${STATIONS[i].name} task`, story: 'Replace this in the admin page. Answer: placeholder', prompt: 'Type the word "placeholder".', validation: { mode: 'text', answers: ['placeholder'] }, hints: [] });
-    const docs = [...sectorTasks.coding.map(cleanTask), demo, ...sectorTasks.science.map(cleanTask), cleanTask(ph('math', 2)), ...sectorTasks.logic.map(cleanTask), ...sectorTasks.fun.map(cleanTask)].map((d, i) => ({ ...d, eventId: ev, order: i }));
+        const ph = (station, i) => ({ station, type: 'question', title: `Placeholder ${STATIONS[i].name} task`, story: 'Replace this in the admin page. Answer: placeholder', prompt: 'Type the word "placeholder".', validation: { mode: 'text', answers: ['placeholder'] }, hints: [] });
+    const docs = [...sectorTasks.coding.map(cleanTask), demo, ...sectorTasks.science.map(cleanTask), ...sectorTasks.math.map(cleanTask), ...sectorTasks.logic.map(cleanTask), ...sectorTasks.fun.map(cleanTask)].map((d, i) => ({ ...d, eventId: ev, order: i }));
     await T.insertMany(docs);
     console.log('Seeded Rogue AI demo event (join code ROGUE)');
   }
