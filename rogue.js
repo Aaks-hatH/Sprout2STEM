@@ -5,6 +5,7 @@
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const ops = require('./public/rogue-ai/ops.js');
+const { sectorTasks } = require('./rogue-tasks');
 
 const STATIONS = [
   { key: 'coding', name: 'Coding', sector: 'Core Sector' },
@@ -15,6 +16,7 @@ const STATIONS = [
 ];
 const KEYS = STATIONS.map((s) => s.key);
 const TYPES = ['decoder', 'question'];
+const WIDGETS = ['dna', 'logic', 'echo']; /* interactive helpers a question can show; drawn by public/rogue-ai/widgets.js */
 const MODES = ['text', 'exact', 'number', 'contains', 'regex'];
 const str = (max) => (v) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const strList = (max, n) => (v) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split('\n') : []).map(str(max)).filter(Boolean).slice(0, n);
@@ -42,17 +44,32 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       E.createIndex({ code: 1 }, { unique: true }), T.createIndex({ eventId: 1, station: 1, order: 1 }),
       TM.createIndex({ eventId: 1, nameKey: 1 }, { unique: true }), TM.createIndex({ token: 1 }, { unique: true }),
     ]);
-    if (await E.countDocuments() > 0) return;
+    if (await E.countDocuments() > 0) return upgradePlaceholders();
     const ev = (await E.insertOne(newEvent({ title: 'Rogue AI', code: 'ROGUE' }))).insertedId;
     const demo = cleanTask({ station: 'coding', type: 'decoder', title: 'Decrypt the core transmission', assist: true,
       story: 'The rogue AI hid its message by moving every letter forward 3 spots in the alphabet. Your job is to move every letter back 3 spots. Follow your coach, one step at a time. Then transmit the message to the core.',
       hints: ['A became D, B became E, C became F. To undo it, move every letter back 3.', 'Tap the glowing \"shift ch by\" block, then type -3 in its box.', 'When the green box reads like English, press Transmit to core.'],
       plaintext: 'I HAVE LOCKED EVERY DOOR. FIND THE KEY TO ESCAPE.',
       steps: 'shift 3' });
+    /* Math is left as a placeholder on purpose, until its task is written. */
     const ph = (station, i) => ({ station, type: 'question', title: `Placeholder ${STATIONS[i].name} task`, story: 'Replace this in the admin page. Answer: placeholder', prompt: 'Type the word "placeholder".', validation: { mode: 'text', answers: ['placeholder'] }, hints: [] });
-    const docs = [demo, ...STATIONS.slice(1).map((s, i) => cleanTask(ph(s.key, i + 1)))].map((d, i) => ({ ...d, eventId: ev, order: i }));
+    const docs = [demo, ...sectorTasks.science.map(cleanTask), cleanTask(ph('math', 2)), ...sectorTasks.logic.map(cleanTask), ...sectorTasks.fun.map(cleanTask)].map((d, i) => ({ ...d, eventId: ev, order: i }));
     await T.insertMany(docs);
     console.log('Seeded Rogue AI demo event (join code ROGUE)');
+  }
+
+  /* An older database already has the demo event with "Placeholder" tasks. Swap them for the real Science, Logic and Fun tasks.
+     Only a sector whose tasks are all still placeholders is touched, so anything an admin has written is never overwritten. */
+  async function upgradePlaceholders() {
+    const ev = await E.findOne({ code: 'ROGUE' }); if (!ev) return;
+    for (const [station, defs] of Object.entries(sectorTasks)) {
+      const list = await T.find({ eventId: ev._id, station }).sort({ order: 1 }).toArray();
+      if (!list.length || !list.every((t) => /^Placeholder /.test(t.title || ''))) continue;
+      const base = Math.min(...list.map((t) => t.order || 0));
+      await T.deleteMany({ _id: { $in: list.map((t) => t._id) } });
+      await T.insertMany(defs.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: base + i })));
+      console.log(`Rogue AI: loaded the ${station} tasks into the demo event`);
+    }
   }
 
   /* ---------- Cleaning ---------- */
@@ -76,6 +93,8 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     if (type === 'question') {
       const v = b.validation || {}, mode = MODES.includes(v.mode) ? v.mode : 'text', answers = strList(200, 40)(v.answers);
       out.prompt = str(1500)(b.prompt); if (!out.prompt) throw httpError(400, 'Write the question players will see.');
+      if (b.solution !== undefined) out.solution = str(300)(b.solution); /* the answer shown to demo testers when the check is a pattern */
+      if (b.widget !== undefined) out.widget = WIDGETS.includes(b.widget) ? b.widget : ''; /* '' clears it; leaving it out keeps what is saved */
       if (!answers.length) throw httpError(400, 'Add at least one accepted answer.');
       if (mode === 'number' && answers.some((a) => !Number.isFinite(parseFloat(a)))) throw httpError(400, 'Number mode needs numeric answers.');
       if (mode === 'regex') answers.forEach((a) => { try { new RegExp(a, 'i'); } catch { throw httpError(400, `Bad regex: ${a}`); } });
@@ -105,10 +124,13 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     });
     return { stations, solved };
   }
+  /* Demo sessions (internal testers) behave as if the event is live, with their own clock, and never touch the real board. */
+  const effEv = (ev, team) => (team.demo ? { ...ev, status: 'live', startedAt: team.createdAt, endedAt: null } : ev);
+  const demoAnswer = (t) => (t.type === 'decoder' ? t.plaintext : t.solution || (t.validation && t.validation.mode !== 'regex' ? (t.validation.answers || [])[0] : '') || '');
   const guideOf = (t) => { if (t.type !== 'decoder' || t.assist === false) return undefined; try { return ops.solution(ops.parseRules(t.steps)); } catch { return undefined; } };
-  const pubTask = (t, solved) => ({ id: String(t._id), type: t.type, title: t.title, story: t.story || '', hints: t.hints || [], prompt: t.prompt || '', cipher: t.cipher || '', guide: guideOf(t), solved });
+  const pubTask = (t, solved, demo) => ({ id: String(t._id), type: t.type, title: t.title, story: t.story || '', hints: t.hints || [], prompt: t.prompt || '', widget: t.widget || '', cipher: t.cipher || '', guide: guideOf(t), solved, demoAnswer: demo ? demoAnswer(t) : undefined });
   async function board(ev) {
-    const teams = await TM.find({ eventId: ev._id }).limit(300).toArray();
+    const teams = (await TM.find({ eventId: ev._id }).limit(300).toArray()).filter((t) => !t.demo);
     const rows = teams.map((t) => { const dates = Object.values(t.done || {}).map((d) => +new Date(d));
       return { name: t.name, stations: dates.length, finished: !!t.finishedAt, elapsed: t.finishedAt && ev.startedAt ? new Date(t.finishedAt) - new Date(ev.startedAt) : null, last: dates.length ? Math.max(...dates) : 0 }; });
     rows.sort((a, b) => (b.finished - a.finished) || (a.finished && b.finished ? a.elapsed - b.elapsed : 0) || b.stations - a.stations || a.last - b.last || a.name.localeCompare(b.name));
@@ -128,6 +150,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     const tok = String(req.get('X-Team') || ''); if (!/^[a-f0-9]{32}$/.test(tok)) throw httpError(401, 'Join the event first.');
     const team = await TM.findOne({ token: tok }); if (!team) throw httpError(401, 'Team not found. Join again.');
     const ev = await E.findOne({ _id: team.eventId }); if (!ev) throw httpError(401, 'That event no longer exists.');
+    if (team.demo && !ev.demoKey) throw httpError(401, 'This demo has been turned off.');
     return { team, ev };
   }
 
@@ -149,19 +172,19 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       const ev = await E.findOne({ code: cleanCode(req.query.code) }); if (!ev) throw httpError(404, 'No event with that code.');
       return res.json({ now: new Date(), event: evDto(ev), team: null, board: await board(ev) });
     }
-    const { team, ev } = await auth(req);
+    const { team, ev: raw } = await auth(req), ev = effEv(raw, team);
     TM.updateOne({ _id: team._id }, { $set: { lastSeen: new Date() } }).catch(() => {});
     const { stations, solved } = await stationsFor(ev, team);
     const allDone = stations.every((s) => s.status === 'done');
-    res.json({ now: new Date(), event: evDto(ev), board: await board(ev),
-      team: { name: team.name, finishedAt: team.finishedAt, allDone, elapsed: team.finishedAt && ev.startedAt ? new Date(team.finishedAt) - new Date(ev.startedAt) : null, winMessage: team.finishedAt ? ev.winMessage : '' },
+    res.json({ now: new Date(), event: evDto(ev), board: await board(raw),
+      team: { demo: !!team.demo, name: team.name, finishedAt: team.finishedAt, allDone, elapsed: team.finishedAt && ev.startedAt ? new Date(team.finishedAt) - new Date(ev.startedAt) : null, winMessage: team.finishedAt ? ev.winMessage : '' },
       /* tasks are only sent for the open station, and only while the event is live */
       stations: stations.map((s) => ({ key: s.key, name: s.name, sector: s.sector, total: s.total, solved: s.solved, status: s.status, word: s.word,
-        tasks: s.status === 'open' && ev.status === 'live' ? s.tasks.map((t) => pubTask(t, solved.has(String(t._id)))) : [] })) });
+        tasks: s.status === 'open' && ev.status === 'live' ? s.tasks.map((t) => pubTask(t, solved.has(String(t._id)), !!team.demo)) : [] })) });
   }));
 
   pub.post('/submit', submitLimit, wrap(async (req, res) => {
-    const { team, ev } = await auth(req);
+    const { team, ev: raw } = await auth(req), ev = effEv(raw, team);
     if (ev.status !== 'live') throw httpError(409, ev.status === 'ended' ? 'The event has ended.' : 'The event has not started yet.');
     const task = await T.findOne({ _id: oid((req.body || {}).taskId), eventId: ev._id }); if (!task) throw httpError(404, 'Task not found.');
     const { stations, solved } = await stationsFor(ev, team), st = stations.find((s) => s.key === task.station);
@@ -178,7 +201,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
 
   /* Final step: the five fragments, in order. */
   pub.post('/final', submitLimit, wrap(async (req, res) => {
-    const { team, ev } = await auth(req);
+    const { team, ev: raw } = await auth(req), ev = effEv(raw, team);
     if (ev.status !== 'live') throw httpError(409, 'The event is not live.');
     const { stations } = await stationsFor(ev, team);
     if (!stations.every((s) => s.status === 'done')) throw httpError(403, 'Finish every sector first.');
@@ -187,6 +210,29 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     if (got.replace(/ /g, '') !== want.replace(/ /g, '')) return res.json({ ok: true, correct: false });
     const now = new Date(); await TM.updateOne({ _id: team._id, finishedAt: null }, { $set: { finishedAt: now } });
     res.json({ ok: true, correct: true });
+  }));
+
+  /* ---------- Demo sessions: a private sandbox for internal testers, opened from a link the admin creates ---------- */
+  const demoAuth = async (req) => { const a = await auth(req); if (!a.team.demo) throw httpError(403, 'Only demo sessions can do that.'); return a; };
+  pub.post('/demo/start', joinLimit, wrap(async (req, res) => {
+    const key = str(64)((req.body || {}).key), ev = key ? await E.findOne({ demoKey: key }) : null;
+    if (!ev) throw httpError(404, 'This demo link is not active. Ask an admin for a new one.');
+    await TM.deleteMany({ eventId: ev._id, demo: true, createdAt: { $lt: new Date(Date.now() - 24 * 3600 * 1000) } }); /* tidy up old sessions */
+    const name = 'Demo ' + rand(2).toUpperCase();
+    const doc = { eventId: ev._id, name, nameKey: name.toLowerCase(), token: rand(16), solved: [], done: {}, finishedAt: null, demo: true, createdAt: new Date(), lastSeen: new Date() };
+    await TM.insertOne(doc); res.status(201).json({ token: doc.token, code: ev.code });
+  }));
+  /* skip the sector the tester is on, so they can reach any part of the game quickly */
+  pub.post('/demo/skip', submitLimit, wrap(async (req, res) => {
+    const { team, ev } = await demoAuth(req), { stations } = await stationsFor(ev, team), cur = stations.find((s) => s.status === 'open');
+    if (!cur) throw httpError(400, 'Every sector is already done. Use the final override.');
+    await TM.updateOne({ _id: team._id }, { $addToSet: { solved: { $each: cur.tasks.map((x) => x._id) } }, $set: { [`done.${cur.key}`]: new Date() } });
+    res.json({ ok: true });
+  }));
+  pub.post('/demo/restart', submitLimit, wrap(async (req, res) => {
+    const { team } = await demoAuth(req);
+    await TM.updateOne({ _id: team._id }, { $set: { solved: [], done: {}, finishedAt: null, createdAt: new Date() } });
+    res.json({ ok: true });
   }));
 
   /* ---------- Admin API (mounted behind the admin login) ---------- */
@@ -198,7 +244,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
 
   admin.get('/events', wrap(async (req, res) => {
     const evs = await E.find().sort({ createdAt: -1 }).toArray();
-    const [tc, mc] = await Promise.all([T.aggregate([{ $group: { _id: '$eventId', n: { $sum: 1 } } }]).toArray(), TM.aggregate([{ $group: { _id: '$eventId', n: { $sum: 1 } } }]).toArray()]);
+    const [tc, mc] = await Promise.all([T.aggregate([{ $group: { _id: '$eventId', n: { $sum: 1 } } }]).toArray(), TM.aggregate([{ $match: { demo: { $ne: true } } }, { $group: { _id: '$eventId', n: { $sum: 1 } } }]).toArray()]);
     const t = new Map(tc.map((x) => [String(x._id), x.n])), m = new Map(mc.map((x) => [String(x._id), x.n]));
     res.json(evs.map(({ _id, ...e }) => ({ id: String(_id), ...e, tasks: t.get(String(_id)) || 0, teams: m.get(String(_id)) || 0 })));
   }));
@@ -220,7 +266,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   admin.post('/events/:id/duplicate', wrap(async (req, res) => {
     const ev = await loadEv(req.params.id), { _id, ...rest } = ev;
     let code = ''; for (let i = 0; i < 5; i++) { code = rand(3).toUpperCase(); if (!(await E.findOne({ code }))) break; }
-    const r = await E.insertOne({ ...rest, title: (ev.title + ' (copy)').slice(0, 80), code, status: 'lobby', startedAt: null, endedAt: null, createdAt: new Date() });
+    const r = await E.insertOne({ ...rest, demoKey: '', title: (ev.title + ' (copy)').slice(0, 80), code, status: 'lobby', startedAt: null, endedAt: null, createdAt: new Date() });
     const tasks = await T.find({ eventId: ev._id }).toArray();
     if (tasks.length) await T.insertMany(tasks.map(({ _id: x, ...t }) => ({ ...t, eventId: r.insertedId })));
     res.status(201).json({ id: String(r.insertedId) });
@@ -234,6 +280,17 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     else if (a === 'wipe') await TM.deleteMany({ eventId: ev._id });
     else throw httpError(400, 'Unknown action.');
     res.json({ ok: true });
+  }));
+
+  /* Demo link: on = make one (or keep the current one), new = replace it, off = switch it off. Replacing or switching off also ends open demo sessions. */
+  admin.post('/events/:id/demo', wrap(async (req, res) => {
+    const ev = await loadEv(req.params.id), a = (req.body || {}).action;
+    if (a === 'on' && ev.demoKey) return res.json({ demoKey: ev.demoKey });
+    if (a !== 'on' && a !== 'new' && a !== 'off') throw httpError(400, 'Unknown action.');
+    const demoKey = a === 'off' ? '' : rand(12);
+    await E.updateOne({ _id: ev._id }, { $set: { demoKey } });
+    if (a !== 'on') await TM.deleteMany({ eventId: ev._id, demo: true });
+    res.json({ demoKey });
   }));
 
   const taskDto = ({ _id, eventId, ...t }) => {
@@ -278,7 +335,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
 
   /* Live team tracking */
   admin.get('/events/:id/teams', wrap(async (req, res) => {
-    const ev = await loadEv(req.params.id), teams = await TM.find({ eventId: ev._id }).sort({ createdAt: 1 }).limit(300).toArray();
+    const ev = await loadEv(req.params.id), teams = (await TM.find({ eventId: ev._id }).sort({ createdAt: 1 }).limit(300).toArray()).filter((t) => !t.demo);
     const out = [];
     for (const t of teams) { const { stations } = await stationsFor(ev, t), cur = stations.find((s) => s.status === 'open');
       out.push({ id: String(t._id), name: t.name, done: stations.filter((s) => s.status === 'done').length, current: cur ? cur.name : 'Final override', currentSolved: cur ? `${cur.solved}/${cur.total}` : '', finishedAt: t.finishedAt, elapsed: t.finishedAt && ev.startedAt ? new Date(t.finishedAt) - new Date(ev.startedAt) : null, lastSeen: t.lastSeen }); }
