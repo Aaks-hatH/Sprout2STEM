@@ -5,6 +5,8 @@
      dna   (Science)  the codon key and a step-by-step decoding bench
      logic (Logic)    "Truth Gates": three deduction puzzles that build one code
      echo  (Fun)      an arcade memory game against the AI
+     grow  (Math)     "Growth Lab": slide a line until it fits the sprout data
+     vault (Math)     "Seed Vault": four dials, each one an equation that must balance
    To add a widget: add a function to window.RogueWidgets and put its name in WIDGETS in rogue.js (server). */
 (() => {
 'use strict';
@@ -203,5 +205,75 @@ W.echo = ({ h, sfx, beep, setAnswer, task }) => {
   document.addEventListener('keydown', onKey);
   msg.textContent = st.won ? 'You have beaten it before. Play again to see the code.' : 'The AI has never played. It will go first. Repeat the flashes, one more each round.'; drawDots();
   return root;
+};
+
+/* =====================================================================
+   MATH: Growth Lab. Drag two sliders (start height, growth per day) until the line fits the sprout's measurements.
+   ===================================================================== */
+W.grow = ({ h, sfx, task }) => {
+  const sid = 'grow:' + task.id;
+  const S = Object.assign({ m: 1, b: 0 }, store.get(sid, {}));
+  const DATA = [[0, 4], [2, 10], [4, 16], [6, 22]]; /* day, height in cm */
+  const X0 = 44, Y0 = 266, SX = 50, SY = 6; /* pixel origin and cm-to-pixel scales */
+  const px = (x) => X0 + x * SX, py = (y) => Y0 - y * SY;
+  const plot = h('div', { class: 'grow-plot', role: 'img', 'aria-label': 'Graph of the sprout measurements and your line' });
+  const say = h('p', { class: 'mute', 'aria-live': 'polite' }), eq = h('div', { class: 'term codeline' });
+  const mOut = h('b', {}), bOut = h('b', {});
+  let wasPerfect = false;
+  const draw = () => {
+    const m = S.m, b = S.b, miss = DATA.reduce((t, [x, y]) => t + Math.abs(m * x + b - y), 0), perfect = miss === 0;
+    let g = '';
+    for (let x = 0; x <= 10; x += 2) g += `<line x1="${px(x)}" y1="${py(0)}" x2="${px(x)}" y2="${py(40)}" stroke="#ffffff" stroke-opacity=".08"/><text x="${px(x)}" y="${py(0) + 18}" fill="#9aa6ad" font-size="12" text-anchor="middle">${x}</text>`;
+    for (let y = 0; y <= 40; y += 10) g += `<line x1="${px(0)}" y1="${py(y)}" x2="${px(10)}" y2="${py(y)}" stroke="#ffffff" stroke-opacity=".08"/><text x="${px(0) - 8}" y="${py(y) + 4}" fill="#9aa6ad" font-size="12" text-anchor="end">${y}</text>`;
+    const yEnd = Math.min(40, m * 10 + b), xEnd = m ? Math.min(10, (yEnd - b) / m) : 10;
+    g += `<line x1="${px(0)}" y1="${py(b)}" x2="${px(xEnd)}" y2="${py(m * xEnd + b)}" stroke="${perfect ? '#5dffa0' : '#5fd8ee'}" stroke-width="3"/>`;
+    g += DATA.map(([x, y]) => `<circle cx="${px(x)}" cy="${py(y)}" r="6" fill="#ffc04d"/>`).join('');
+    g += `<text x="${px(5)}" y="${py(0) + 38}" fill="#9aa6ad" font-size="12" text-anchor="middle">day</text><text x="12" y="${py(20)}" fill="#9aa6ad" font-size="12" text-anchor="middle" transform="rotate(-90 12 ${py(20)})">height (cm)</text>`;
+    plot.innerHTML = `<svg viewBox="0 0 560 310" xmlns="http://www.w3.org/2000/svg">${g}</svg>`;
+    mOut.textContent = m; bOut.textContent = b;
+    eq.textContent = `height = ${m} × day + ${b}`;
+    say.className = perfect ? 'ok' : 'mute';
+    say.textContent = perfect
+      ? '✔ The line passes through every measurement. This is the rule that fits. Now answer the questions below.'
+      : `Your line misses the measurements by ${miss} cm in total. Slide until the amber dots sit on the line.`;
+    if (perfect && !wasPerfect) sfx.ok(); wasPerfect = perfect;
+  };
+  const slider = (label, key, max, out) => h('div', { class: 'sl' }, h('label', {}, label), h('input', { type: 'range', min: 0, max, step: 1, value: S[key], 'aria-label': label, oninput: (e) => { S[key] = +e.target.value; store.set(sid, S); draw(); } }), out);
+  draw();
+  return h('div', { class: 'wd grow' },
+    h('p', { class: 'cap' }, '▸ Growth Lab: the amber dots are the sprout’s real measurements'), plot,
+    h('div', { class: 'sliders' }, slider('Growth per day (cm)', 'm', 6, mOut), slider('Starting height (cm)', 'b', 12, bOut)),
+    eq, say);
+};
+
+/* =====================================================================
+   MATH: Seed Vault. Four dials. Each one is an equation, and the dial is right when both sides balance.
+   ===================================================================== */
+W.vault = ({ h, sfx, setAnswer, task }) => {
+  const sid = 'vault:' + task.id;
+  const S = Object.assign({ v: [0, 0, 0, 0] }, store.get(sid, {}));
+  const D = [
+    { eq: 'x + 7 = 15', left: (x) => `${x} + 7`, f: (x) => x + 7, rhs: 15 },
+    { eq: '3 × x = 27', left: (x) => `3 × ${x}`, f: (x) => 3 * x, rhs: 27 },
+    { eq: '2 × x + 4 = 18', left: (x) => `2 × ${x} + 4`, f: (x) => 2 * x + 4, rhs: 18 },
+    { eq: 'x ÷ 2 − 1 = 5', left: (x) => `${x} ÷ 2 − 1`, f: (x) => x / 2 - 1, rhs: 5 },
+  ];
+  const wrap = h('div', { class: 'dials' }), foot = h('p', { class: 'mute', 'aria-live': 'polite' });
+  const draw = () => {
+    wrap.replaceChildren(...D.map((d, i) => {
+      const x = S.v[i], l = d.f(x), ok = l === d.rhs;
+      const step = (n) => () => { S.v[i] = Math.max(0, Math.min(30, x + n)); store.set(sid, S); sfx.ok(); draw(); };
+      return h('div', { class: 'dial' + (ok ? ' okd' : '') },
+        h('b', { class: 'cap' }, `Dial ${i + 1}`), h('div', { class: 'eq' }, d.eq),
+        h('div', { class: 'val' }, h('button', { type: 'button', class: 'chipbtn', 'aria-label': `Dial ${i + 1} down`, onclick: step(-1) }, '−'), h('b', {}, String(x)), h('button', { type: 'button', class: 'chipbtn', 'aria-label': `Dial ${i + 1} up`, onclick: step(1) }, '+')),
+        h('p', { class: ok ? 'ok' : 'mute' }, `Check: ${d.left(x)} = ${l}`, ok ? ' ✔ balanced' : ` ✖ needs to be ${d.rhs}`));
+    }));
+    const all = D.every((d, i) => d.f(S.v[i]) === d.rhs);
+    foot.className = all ? 'ok' : 'mute';
+    foot.textContent = all ? '✔ All four dials balance. The vault code is ready.' : 'Set each dial so that the check line balances. Checking your answer by putting it back into the equation is how mathematicians catch mistakes.';
+  };
+  draw();
+  return h('div', { class: 'wd vault' }, h('p', { class: 'cap' }, '▸ Seed Vault: four dials, four equations'), wrap, foot,
+    h('button', { type: 'button', class: 'btn alt sm', onclick: () => { setAnswer(S.v.join('-')); sfx.ok(); } }, 'Put this code in the answer box'));
 };
 })();
