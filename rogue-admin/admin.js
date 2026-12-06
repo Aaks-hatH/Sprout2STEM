@@ -206,7 +206,7 @@ function describe(e) {
     case 'panel_open': return `A browser side panel opened (the page lost ${d.gap}px of width). Google Lens results open in this panel.`;
     case 'panel_closed': return 'The side panel closed again.';
     case 'lens_suspect': return `Possible Google Lens use: ${d.why}.`;
-    case 'grade': return `Chose grade level ${['', 'K-2', '3-5', '6-8', '9-12'][d.n] || d.n} for the coding task.`;
+    case 'grade': return `Chose grade level ${['', 'K-2', '3-5', '6-9', '10-12'][d.n] || d.n} for the coding task.`;
     case 'hint': return `Opened hint ${d.n} on ${q(d.task)}.`;
     case 'wrong': return `Wrong answer on ${q(d.task)}: ${d.answer ? '“' + d.answer + '”' : '(blank)'}${d.match != null ? ` (${d.match}% of the message right)` : ''}`;
     case 'correct': return `Solved ${q(d.task)}.`;
