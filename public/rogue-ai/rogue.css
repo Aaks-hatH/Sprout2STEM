@@ -222,3 +222,11 @@ body.cine .pop{animation-play-state:paused}
 .demobar b{color:var(--a);letter-spacing:.14em}.demobar .grow{flex:1}
 .demobar .btn[aria-pressed=true]{border-color:var(--a);color:var(--a)}
 .demo-ans{border-left:3px solid var(--a);padding:.3rem .9rem;color:var(--a);font-size:1rem;background:rgba(255,192,77,.06)}.demo-ans code{font:600 1.05rem var(--mono);color:var(--tx);word-break:break-word}
+
+/* integrity notice */
+.mon-note{font-size:.78rem;opacity:.75;margin:.7rem 0 0;max-width:46ch}
+
+.grades{display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.grade{display:flex;flex-direction:column;align-items:flex-start;gap:.25rem;text-align:left;padding:.8rem 1rem}
+.grade small{opacity:.8;font-weight:400}
+.lvl{margin:0 0 .4rem}
