@@ -152,14 +152,15 @@ function taskDialog(t, station) {
       const q = el('div', { class: 'tool' }, field('Question', prompt), field('How to check', mode), field('Accepted answers', ans, 'Add every spelling you want to accept.'), field('Tolerance (number mode only)', tol), el('div', { class: 'bar' }, testIn, testBtn, testOut));
       testIn.setAttribute('placeholder', 'Try an answer…'); testIn.setAttribute('aria-label', 'Try an answer');
       /* decoder group */
-      const plain = area(t?.plaintext, 'The full secret message players must decode. The checker compares their whole output to this.'), steps = area(t?.steps || 'shiftEven 4\nspaceTo _\nreverse', 'One scramble step per line');
+      const plain = area(t?.plaintext, 'The full secret message players must decode. The checker compares their whole output to this.'), steps = area(t?.steps || 'shift 3', 'One scramble step per line');
+      const assist = el('input', { type: 'checkbox' }); assist.checked = t?.assist !== false;
       const prev = el('div', {}), pbtn = el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: async () => { try { const r = await api('/preview-cipher', { method: 'POST', body: { plaintext: plain.value, steps: steps.value } });
         prev.replaceChildren(el('p', { class: 'steps' }, 'Players will see:'), el('div', { class: 'pre' }, r.cipher), el('p', { class: 'steps' }, 'One possible solution program:'), el('div', { class: 'pre' }, r.solution)); } catch (x) { prev.replaceChildren(el('p', { class: 'bad-t' }, x.message)); } } }, 'Preview cipher & solution');
-      const d = el('div', { class: 'tool' }, field('Secret message', plain), field('Scramble steps (applied in this order)', steps),
+      const d = el('div', { class: 'tool' }, field('Secret message', plain), field('Scramble steps (applied in this order)', steps), field('Guided mode: players get a step-by-step coach', assist, 'Recommended for younger players. Shows only the blocks they need and tells them what to tap next.'),
         el('p', { class: 'steps' }, 'One step per line: ', ...Object.values(meta.rules).map((h) => el('code', {}, h + ' · ')), ' Players write a block program (loops, if/else) that undoes them. Preview shows the solution.'), pbtn, prev);
       const toggle = () => { q.hidden = ty.value !== 'question'; d.hidden = ty.value !== 'decoder'; }; ty.addEventListener('change', toggle); toggle();
       f.replaceChildren(el('div', { class: 'grid2' }, field('Station', st), field('Type', ty)), field('Title', ti), field('Story / briefing', story), q, d, field('Hints', hints));
-      const vals = () => ({ station: st.value, type: ty.value, title: ti.value, story: story.value, hints: hints.value.split('\n'), prompt: prompt.value, validation: { mode: mode.value, answers: ans.value.split('\n'), tolerance: tol.value }, plaintext: plain.value, steps: steps.value });
+      const vals = () => ({ station: st.value, type: ty.value, title: ti.value, story: story.value, hints: hints.value.split('\n'), prompt: prompt.value, validation: { mode: mode.value, answers: ans.value.split('\n'), tolerance: tol.value }, plaintext: plain.value, steps: steps.value, assist: assist.checked });
       return vals; },
     onSubmit: async (body) => { if (t) await api('/tasks/' + t.id, { method: 'PUT', body }); else await api(`/events/${cur.id}/tasks`, { method: 'POST', body }); toast('Saved.'); tab = 'tasks'; await open(cur.id, 'tasks'); } });
 }
