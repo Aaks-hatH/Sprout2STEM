@@ -215,17 +215,58 @@ function decoderView(t) {
 
   const outEl = h('div', { class: 'term out', 'aria-live': 'polite' }), fb = h('p', { class: 'fb', role: 'status' }), meter = h('div', { class: 'meter', hidden: true }, h('i')), ws = h('div', { class: 'ws' });
   const send = h('button', { class: 'btn', type: 'button' }, 'Transmit to core');
+  const guide = Array.isArray(t.guide) ? t.guide : null, coach = h('div', { class: 'coach', 'aria-live': 'polite', hidden: !guide }), palBtns = {};
+  let showAll = false;
+  /* ---- The coach: compares the player's program with the reference one and says what to do next ---- */
+  const argKey = (x) => { const a = x.a || {}, lt = (v) => (String(v ?? '').toLowerCase() === 'space' ? ' ' : String(v ?? '')); return x.t === 'shift' ? String(a.n) : x.t === 'set' || x.t === 'addText' ? lt(a.v) : x.t === 'if' ? [a.k, !!a.neg, a.k === 'equals' ? lt(a.v) : '', a.k === 'multiple' ? a.n : ''].join('|') : ''; };
+  const same = (x, y) => x && y && x.t === y.t && x.d === y.d && argKey(x) === argKey(y);
+  const toks = (list, d = 0, o = []) => { (list || []).forEach((b) => { if (!D[b.t]) return; o.push({ t: b.t, a: b.a || {}, d, b }); if (D[b.t].container) { toks(b.c, d + 1, o); if (D[b.t].hasElse) { o.push({ t: 'else', d: d + 1 }); toks(b.e, d + 1, o); } o.push({ t: 'end', d }); } }); return o; };
+  const isBlk = (x) => x && x.t !== 'end' && x.t !== 'else';
+  const lbl = (x) => (x.t === 'if' ? 'if' : D[x.t].label);
+  const lit = (v) => (String(v ?? '').toLowerCase() === 'space' ? 'space' : String(v ?? ''));
+  const says = (x) => { const a = x.a || {};
+    if (x.t === 'each') return 'for each character (a loop)';
+    if (x.t === 'shift') return `shift ch by ${a.n}`; if (x.t === 'set') return `set ch to ${lit(a.v)}`; if (x.t === 'addText') return `add text “${lit(a.v)}” to output`;
+    if (x.t === 'if') return 'if ' + (a.neg ? 'NOT ' : '') + (O.COND[a.k] || a.k) + (a.k === 'equals' ? ` “${lit(a.v)}”` : a.k === 'multiple' ? ` ${a.n}` : '');
+    return D[x.t].label; };
+  const where = (x) => (x.d > 0 ? 'It goes inside the loop.' : x.t === 'each' ? '' : 'It goes below the loop.');
+  function coachInfo() {
+    const S = toks(guide), P = toks(prog), total = S.filter(isBlk).length; let i = 0;
+    while (i < S.length && i < P.length && same(S[i], P[i])) i++;
+    const doneN = S.slice(0, i).filter(isBlk).length, base = { S, doneN, total };
+    if (i >= S.length && i >= P.length) return { ...base, done: true, msg: 'Your decoder is finished! Check the green box, then press Transmit to core.' };
+    const want = S[i], have = P[i];
+    if (!want || !isBlk(want)) return { ...base, msg: 'This block is not part of the guide. Take it out with its ✕ button.' };
+    if (have && have.t === want.t && have.d === want.d) {
+      const msg = want.t === 'shift' ? `Change the number in “shift ch by” to ${want.a.n}. ${want.a.n < 0 ? 'The AI moved the letters forward, so we move them back.' : ''}` : `Change this block to: ${says(want)}.`;
+      return { ...base, msg, fix: () => { Object.assign(have.b.a, want.a); draw(); } };
+    }
+    if (P.slice(i + 1).some((x) => same(x, want))) return { ...base, msg: `“${lbl(want)}” is in the wrong place. Use the ▲ ▼ buttons to move it. ${where(want)}`, nudge: null };
+    if (have && isBlk(have) && !S.some((x) => x.t === have.t)) return { ...base, msg: `“${lbl(have)}” is not needed. Take it out with its ✕ button.` };
+    const how = want.t === 'if' ? 'Tap “if”, then choose the condition in the block.' : `Tap “${lbl(want)}”${want.t === 'shift' ? ' in the toolbox, then type the number in its box' : want.t === 'set' || want.t === 'addText' ? ' and type the character in its box' : ''}.`;
+    const nested = want.d > 1;
+    return { ...base, msg: `${how} ${where(want)}`.trim(), nudge: want.t, fix: nested ? null : () => { const nb = add(want.t); if (nb) { Object.assign(nb.a, want.a); draw(); } } };
+  }
+  function drawCoach() {
+    if (!guide) return; const c = coachInfo(), cur = Math.min(c.doneN + 1, c.total);
+    Object.values(palBtns).forEach((b) => b.classList.remove('nudge')); if (c.nudge && palBtns[c.nudge]) palBtns[c.nudge].classList.add('nudge');
+    let k = 0;
+    coach.replaceChildren(h('p', { class: 'cap' }, '▸ Your coach'),
+      h('p', { class: 'cnow' }, c.done ? '✔ ' + c.msg : `Step ${cur} of ${c.total}: ${c.msg}`),
+      c.fix ? h('button', { class: 'btn alt', type: 'button', onclick: c.fix }, 'Do this step for me') : null,
+      h('ol', { class: 'csteps' }, c.S.filter(isBlk).map((x) => { const n = k++, st = n < c.doneN ? 'done' : n === c.doneN && !c.done ? 'now' : 'next'; return h('li', { class: st }, h('span', {}, st === 'done' ? '✔' : st === 'now' ? '▶' : '○'), says(x)); })));
+  }
   const out = () => O.run(prog, t.cipher);
-  function refreshOut() { outEl.textContent = out() || '(empty: your program has not added anything to the output yet)'; send.disabled = !prog.length; }
+  function refreshOut() { outEl.textContent = out() || '(empty: your program has not added anything to the output yet)'; send.disabled = !prog.length; drawCoach(); }
   function add(ty) {
     let target = null;
     if (D[ty].root) target = prog;
     else if (focus) { const f = find(focus.id); target = f && f.block[focus.w]; }
     if (!target) { const lp = prog.filter((b) => b.t === 'each').pop(); target = lp && lp.c; }
-    if (!target) return toast('Put a "for each character" loop in first, then add blocks inside it.');
+    if (!target) { toast('Put a "for each character" loop in first, then add blocks inside it.'); return null; }
     const nb = mk(ty), last = target[target.length - 1];
     if (!D[ty].root && D[ty].cat !== 'Output' && last && last.t === 'add') target.splice(target.length - 1, 0, nb); else target.push(nb);
-    draw(); sfx.ok();
+    draw(); sfx.ok(); return nb;
   }
   function drop(arr, l, e) {
     let p; try { p = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { return; }
@@ -275,9 +316,16 @@ function decoderView(t) {
   }
   function draw() { ws.replaceChildren(h('div', { class: 'flow' }, '▼ INTERCEPTED SIGNAL ▼'), listEl(prog), h('div', { class: 'flow' }, '▼ OUTPUT ▼')); refreshOut(); save(); }
 
-  const cats = []; O.ORDER.forEach((ty) => { const c = D[ty].cat; if (!cats.includes(c)) cats.push(c); });
-  const pal = h('div', { class: 'pal' }, cats.map((c) => [h('p', { class: 'cap pc' }, c), O.ORDER.filter((ty) => D[ty].cat === c).map((ty) => { const b = h('button', { type: 'button', class: 't-' + ty, draggable: 'true', title: D[ty].desc }, D[ty].label, h('small', {}, D[ty].desc));
-    b.addEventListener('click', () => add(ty)); b.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', JSON.stringify({ pal: ty })); e.dataTransfer.effectAllowed = 'copy'; }); return b; })]));
+  const need = guide ? new Set([...toks(guide).filter(isBlk).map((x) => x.t), 'each', 'add']) : null;
+  const pal = h('div', { class: 'pal' });
+  function drawPal() {
+    const types = O.ORDER.filter((ty) => !need || showAll || need.has(ty)), cats = []; types.forEach((ty) => { if (!cats.includes(D[ty].cat)) cats.push(D[ty].cat); });
+    Object.keys(palBtns).forEach((k) => delete palBtns[k]);
+    pal.replaceChildren(...cats.map((c) => [h('p', { class: 'cap pc' }, c), types.filter((ty) => D[ty].cat === c).map((ty) => { const b = h('button', { type: 'button', class: 't-' + ty, draggable: 'true', title: D[ty].desc }, D[ty].label, h('small', {}, D[ty].desc));
+      b.addEventListener('click', () => add(ty)); b.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', JSON.stringify({ pal: ty })); e.dataTransfer.effectAllowed = 'copy'; }); palBtns[ty] = b; return b; })]).flat(Infinity),
+      need ? h('button', { class: 'link', type: 'button', onclick: () => { showAll = !showAll; drawPal(); drawCoach(); } }, showAll ? 'Show fewer blocks' : 'Show all blocks') : null);
+  }
+  drawPal();
   send.addEventListener('click', async () => {
     send.disabled = true; fb.className = 'fb'; fb.textContent = 'Transmitting…';
     try { const r = await api('/submit', { taskId: t.id, answer: out() });
@@ -286,13 +334,13 @@ function decoderView(t) {
     } catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { refreshOut(); } });
   draw();
   return h('div', { class: 'stack' },
-    h('details', { class: 'help', ...(firstHelp ? { open: true } : {}) }, h('summary', {}, 'How to decode (read this first)'), h('div', {},
-      h('p', {}, 'The AI scrambled the message in steps. You undo the steps, ', h('b', {}, 'last step first'), '.'),
-      h('ul', {}, h('li', {}, 'The ', h('b', {}, 'for each character'), ' loop goes through the message one letter at a time. ', h('b', {}, 'ch'), ' is the letter it is on.'),
-        h('li', {}, 'Tap a block in the toolbox to add it. Tapped blocks go inside the loop, just above ', h('b', {}, 'add ch to output'), '.'),
-        h('li', {}, 'Blocks about the ', h('b', {}, 'whole text'), ' (like reverse) go outside the loop. Tap one and it lands below the loop.'),
-        h('li', {}, 'Watch the green preview. When it reads like English, press ', h('b', {}, 'Transmit to core'), '.')))),
+    h('details', { class: 'help', ...(firstHelp && !guide ? { open: true } : {}) }, h('summary', {}, 'What am I doing?'), h('div', {},
+      h('p', {}, 'The AI scrambled a message. You build a little program that turns it back into English.'),
+      h('ul', {}, h('li', {}, 'The ', h('b', {}, 'for each character'), ' loop looks at the message one letter at a time. ', h('b', {}, 'ch'), ' is the letter it is looking at.'),
+        h('li', {}, 'Tap a block to add it. Blocks go inside the loop, above ', h('b', {}, 'add ch to output'), ', which keeps the letter.'),
+        h('li', {}, 'The green box shows your result as you build. When it reads like English, press ', h('b', {}, 'Transmit to core'), '.')))),
     h('div', {}, h('p', { class: 'cap' }, '▸ Intercepted signal (scrambled by the rogue AI)'), h('div', { class: 'term cipher' }, t.cipher)),
+    coach,
     h('div', { class: 'lab-grid' }, h('div', {}, h('p', { class: 'cap' }, '▸ Toolbox'), pal), h('div', {}, h('p', { class: 'cap' }, '▸ Your program (runs top to bottom)'), ws),
       h('div', { class: 'out-col' }, h('p', { class: 'cap' }, '▸ Program output (live preview)'), outEl, fb, meter,
         h('div', { class: 'ans' }, send, h('button', { class: 'btn alt', type: 'button', onclick: () => { prog = starter(); focus = null; draw(); } }, 'Start over')))),
