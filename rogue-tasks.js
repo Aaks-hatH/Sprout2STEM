@@ -3,52 +3,47 @@
    Edit the wording here, or change any task later in the admin page. Answers stay on the server.
    They are loaded into a new event when the database is first created, and they replace the old "Placeholder" tasks in the ROGUE demo event. */
 
-const LABELS = '(?:5\\s*[′\'’]\\s*[-–—]?\\s*)?', END = '(?:\\s*[-–—]?\\s*3\\s*[′\'’])?';
-
-/* The Science tasks are deliberately gentle and explained step by step: short words, no tricks, one new idea at a time.
-   1 read codons   2 the STOP codon   3 swap to the partner letters   4 swap, then group into codons   5 write your own message
-   The prompt keeps its line breaks, so the steps show as a list. */
+/* The Science tasks are deliberately easy: everyday school science for grades 5 to 9 (states of matter, food chains, circuits,
+   what plants need, the water cycle). No new vocabulary beyond what the question explains, no tricks. Players only need to read
+   carefully and think. Each task has a short story, a clear question, and three hints that get more direct. */
 const science = [
   {
-    station: 'science', type: 'question', widget: 'dna', title: 'Specimen 1: Read the code',
-    story: 'The AI has found a living thing it cannot read. Its message is written in DNA. DNA only has four letters: A, T, C and G. Three letters in a row are called a codon. Each codon stands for one letter of the alphabet, and the code key tells you which one. For example, the codon ATG is the letter M. Every word you decode is a math word.',
-    prompt: 'Your strand is already split into codons:   ATC   TAC   TAC\n\nWhat to do:\nStep 1. Take the first codon, ATC. Find it in the code key and write down its letter.\nStep 2. Do the same for the other two codons.\nStep 3. Put your letters in order. That is the math word.\n\nClue: this is what you do to numbers to get a sum.',
-    validation: { mode: 'text', answers: ['add'] },
-    hints: ['Open “Code key and rules”. Look for ATC in the list.', 'ATC is the letter A. TAC is the letter D.', 'The letters are A, D, D. Put them together: the word is ADD.'],
+    station: 'science', type: 'question', title: 'Specimen 1: Ice, water, steam',
+    story: 'The AI has found a puddle in the lab and it is confused. Yesterday the puddle was a block of ice. Now it is water. It cannot tell how one thing can look so different. You know the answer: matter comes in three states, solid, liquid and gas.',
+    prompt: 'A pot of ice sits on a hot stove.\n\nFirst the ice melts into water. Then the water boils and rises into the air as steam.\n\nSolid is hard and keeps its shape. Liquid flows. Gas spreads out into the air.\n\nWhat state of matter is steam? Type one word.',
+    validation: { mode: 'text', answers: ['gas'] },
+    hints: ['Ice is a solid. Water is a liquid. Steam is the third one.', 'Steam is not hard and it does not pour. It floats away into the air.', 'The answer is gas.'],
   },
   {
-    station: 'science', type: 'question', widget: 'dna', title: 'Specimen 2: Stop here',
-    story: 'Every message has to end somewhere. In DNA, one special codon, TAA, means STOP. TAA is not a letter. It is a signal that says the message is over. When you reach TAA, you stop reading. It works like the full stop at the end of a sentence.',
-    prompt: 'Your strand is already split into codons:   ATG   GGA   ATC   GCA   TAA\n\nWhat to do:\nStep 1. Read the codons from left to right and look each one up in the key.\nStep 2. When you reach TAA, stop. Do not write a letter for it.\nStep 3. Put your letters together to make the math word.\n\nClue: it is another word for the average.',
-    validation: { mode: 'text', answers: ['mean'] },
-    hints: ['Go one codon at a time. ATG is the letter M.', 'ATG = M, GGA = E, ATC = A, GCA = N.', 'The next codon is TAA, which means STOP. The letters are M, E, A, N, so the word is MEAN.'],
+    station: 'science', type: 'question', title: 'Specimen 2: The food chain',
+    story: 'The AI watches a field on a camera. A frog eats a grasshopper. A snake eats the frog. The AI wants to know where all that energy comes from in the first place.',
+    prompt: 'Here is a food chain. The arrows mean “is eaten by”.\n\nGrass → Grasshopper → Frog → Snake\n\nA producer is a living thing that makes its own food from sunlight.\n\nWhich living thing in this chain is the producer? Type one word.',
+    validation: { mode: 'text', answers: ['grass'] },
+    hints: ['Look at the animals first. Animals have to eat other living things.', 'Which one in the chain does not eat anything? It makes its own food from sunlight.', 'The answer is grass.'],
   },
   {
-    station: 'science', type: 'question', widget: 'dna', title: 'Specimen 3: The mirror strand',
-    story: 'Sometimes the AI only leaves behind the template strand. The template is the mirror image of the message. DNA letters come in partner pairs: A goes with T, and C goes with G. To turn a template back into the message, swap every letter for its partner. For example, the codon AAG becomes TTC.',
-    prompt: 'Your template strand is already split into codons:   3′ – AAC  GTA  TAC – 5′\n(The 3′ and 5′ marks only tell the lab bench which end is which. Copy them in if you use the bench.)\n\nPartner swaps:   A becomes T   T becomes A   C becomes G   G becomes C\n\nWhat to do:\nStep 1. Swap every letter for its partner. Start with the first codon, AAC, then do the other two.\nStep 2. You now have the message strand. Look up each new codon in the key.\nStep 3. Put the letters together to make the math word.\n\nClue: it is the answer to an adding problem.',
-    validation: { mode: 'text', answers: ['sum'] },
-    hints: ['Swap one letter at a time. A becomes T, A becomes T, C becomes G. So AAC becomes TTG.', 'Do the same for the other two codons. The new strand is TTG  CAT  ATG.', 'TTG = S, CAT = U, ATG = M. The word is SUM.'],
+    station: 'science', type: 'question', title: 'Specimen 3: The dark bulb',
+    story: 'The AI built a tiny circuit and wants to see a light bulb glow. It connected a battery, a bulb and some wire, but the bulb stays dark. The AI cannot find the problem. It needs a human to look.',
+    prompt: 'A circuit is a loop that electricity can travel around.\n\nThe loop is: battery → wire → switch → bulb → wire → back to the battery.\n\nEvery wire and part is connected well. The only problem is that the switch is OPEN, which means there is a gap in the loop.\n\nWhat do you need to do to the switch so the bulb lights up? Type one word: open or close.',
+    validation: { mode: 'contains', answers: ['close'] },
+    hints: ['Electricity needs a full loop with no gaps.', 'An open switch is a gap in the loop. You want to fill the gap.', 'You need to close the switch. The answer is close.'],
   },
   {
-    station: 'science', type: 'question', widget: 'dna', title: 'Specimen 4: Mirror, then group',
-    story: 'Now the strand is one long line of letters with no gaps. You have two jobs. First, swap every letter for its partner. Second, cut the new strand into groups of three letters, because every codon has exactly three letters. Then look each codon up, just like before.',
-    prompt: 'Your template strand:   3′ – TACCTGATGCCT – 5′\n(The 3′ and 5′ marks only tell the lab bench which end is which.)\n\nWhat to do:\nStep 1. Swap every letter for its partner (A and T, C and G).\nStep 2. Cut the new strand into groups of three, starting from the left.\nStep 3. Look up each codon in the key.\nStep 4. Put the letters together to make the math word.\n\nClue: it is the number that shows up most often in a list.',
-    validation: { mode: 'text', answers: ['mode'] },
-    hints: ['Swap the letters one at a time. T becomes A, A becomes T, C becomes G, and so on.', 'The partner strand is ATGGACTACGGA. Now cut it into threes: ATG  GAC  TAC  GGA.', 'ATG = M, GAC = O, TAC = D, GGA = E. The word is MODE.'],
+    station: 'science', type: 'question', title: 'Specimen 4: Three plants',
+    story: 'The AI is growing three plants to learn what living things need. It forgot to take care of two of them. Help it work out which plant is doing fine.',
+    prompt: 'Plants need sunlight, water and air to grow well.\n\nPlant A: sits by a sunny window and gets water every few days.\nPlant B: gets water every few days, but it is kept in a dark closet.\nPlant C: sits by a sunny window, but it never gets any water.\n\nOne week later, which plant is still healthy? Type A, B or C.',
+    validation: { mode: 'text', answers: ['a', 'plant a'] },
+    hints: ['Check each plant. Does it get both sunlight and water?', 'Plant B has no light. Plant C has no water.', 'Only Plant A has both. The answer is A.'],
   },
   {
-    station: 'science', type: 'question', widget: 'dna', title: 'Specimen 5: Write your own message',
-    story: 'Now it is your turn to write in the AI’s language. Writing is just reading in reverse. For each letter of your word, find its codon in the key and write it down, in order. At the end, add the STOP codon, TAA, so the reader knows the message is finished. For example, the word AD is written ATC TAC TAA.',
-    prompt: 'Encode the word ODD.\n\nWhat to do:\nStep 1. Take the first letter, O. Find its codon in the key and write it down.\nStep 2. Do the same for each of the next letters, in order.\nStep 3. Finish with the STOP codon, TAA.\nStep 4. Type all the codons in the box. Spaces between codons are fine.',
-    solution: 'GAC TAC TAC TAA',
-    validation: { mode: 'regex', answers: [`^\\s*${LABELS}GAC[\\s-]*TAC[\\s-]*TAC[\\s-]*TAA${END}\\s*$`] },
-    hints: ['Look up the letters O and D in the key. O is GAC and D is TAC.', 'ODD is the letters O, D, D. So the codons are GAC  TAC  TAC.', 'Add TAA at the end. The full answer is GAC TAC TAC TAA.'],
+    station: 'science', type: 'question', title: 'Specimen 5: Where does rain come from?',
+    story: 'The last experiment is outside. The AI watches a cloud and wonders where its water came from. The water cycle has four steps and it just needs the right word for one of them.',
+    prompt: 'Here is the water cycle:\n\nStep 1. The sun heats water in the ocean, and it rises into the air as invisible water vapor.\nStep 2. High up, the air is cold. The vapor cools down and turns back into tiny drops of water. The drops gather and make clouds.\nStep 3. The drops grow heavy and fall as rain or snow.\nStep 4. The water flows back to the ocean and it starts again.\n\nThe name for Step 2, when vapor cools and turns into drops, starts with C and ends with “-tion”. What is it called? Type one word.',
+    solution: 'condensation',
+    validation: { mode: 'contains', answers: ['condensation', 'condensing', 'condense'] },
+    hints: ['Think about a cold glass of water on a hot day. Little drops appear on the outside of the glass.', 'Those drops come from vapor in the air that cooled down. The same thing happens high up when clouds form.', 'The word is condensation.'],
   },
 ];
-
-/* The first version of the Science tasks. An event that still has exactly these gets the gentler tasks automatically. */
-const oldScience = { titles: ['Specimen 1: First contact', 'Specimen 2: The hidden strand', 'Specimen 3: The mystery message', 'Specimen 4: The challenge strand', 'Specimen 5: Write your own message'], answers: ['mean', 'sum', 'slope', 'ratio'] };
 
 const logic = [
   {
@@ -70,4 +65,4 @@ const fun = [
   },
 ];
 
-module.exports = { sectorTasks: { science, logic, fun }, oldScience };
+module.exports = { sectorTasks: { science, logic, fun } };
