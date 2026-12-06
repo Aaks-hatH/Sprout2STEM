@@ -3,6 +3,9 @@
    Stations run in a fixed order. Every station has tasks; finishing them reveals that station's word.
    Answers and plaintext never leave the server until a team earns them. */
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 const rateLimit = require('express-rate-limit');
 const ops = require('./public/rogue-ai/ops.js');
 const { sectorTasks } = require('./rogue-tasks');
@@ -36,13 +39,14 @@ function check(v, input) {
 }
 
 module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
-  const E = db.collection('rogue_events'), T = db.collection('rogue_tasks'), TM = db.collection('rogue_teams');
+  const E = db.collection('rogue_events'), T = db.collection('rogue_tasks'), TM = db.collection('rogue_teams'), L = db.collection('rogue_log');
   const rand = (n) => crypto.randomBytes(n).toString('hex');
 
   async function init() {
     await Promise.all([
       E.createIndex({ code: 1 }, { unique: true }), T.createIndex({ eventId: 1, station: 1, order: 1 }),
       TM.createIndex({ eventId: 1, nameKey: 1 }, { unique: true }), TM.createIndex({ token: 1 }, { unique: true }),
+      L.createIndex({ eventId: 1, at: -1 }), L.createIndex({ teamId: 1, at: -1 }), L.createIndex({ at: 1 }, { expireAfterSeconds: 60 * 24 * 3600 }), /* the activity log is kept for 60 days */
     ]);
     if (await E.countDocuments() > 0) return upgradePlaceholders();
     const ev = (await E.insertOne(newEvent({ title: 'Rogue AI', code: 'ROGUE' }))).insertedId;
@@ -112,6 +116,45 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     return out;
   }
 
+  /* ---------- Activity log + integrity monitor ----------
+     Every join, answer attempt (right or wrong), hint and station is logged here. The player page also reports
+     tab switches, copy/paste, right-clicks, screenshot and dev-tools shortcuts, and side panels opening (see public/rogue-ai/integrity.js).
+     Nothing typed or copied is captured except the team's own answer attempts. Demo sessions are never logged.
+     No website can see Google Lens directly, so Lens is flagged from what it causes: a right-click followed by leaving the page, or a browser side panel opening. */
+  const num = (v, max) => { const x = Math.round(+v); return Number.isFinite(x) ? Math.max(0, Math.min(max, x)) : undefined; };
+  const TRACK = {
+    page_load: () => 'info', tab_hidden: () => 'info', panel_closed: () => 'info', long_press: () => 'info', hint: () => 'info',
+    tab_away: (d) => ((d.ms || 0) >= 45000 ? 'flag' : (d.ms || 0) >= 3000 ? 'warn' : 'info'),
+    focus_lost: (d) => ((d.ms || 0) >= 45000 ? 'flag' : (d.ms || 0) >= 3000 ? 'warn' : 'info'),
+    copy: (d) => (d.where === 'answer' ? 'info' : 'warn'), cut: (d) => (d.where === 'answer' ? 'info' : 'warn'),
+    paste: (d) => ((d.len || 0) >= 6 ? 'warn' : 'info'),
+    right_click: () => 'warn', print_key: () => 'warn',
+    screenshot_key: () => 'flag', devtools_key: () => 'flag', devtools_open: () => 'flag', panel_open: () => 'flag', lens_suspect: () => 'flag',
+  };
+  function cleanData(d) {
+    d = d || {}; const o = {};
+    for (const [k, max] of [['ms', 864e5], ['len', 1e6], ['gap', 1e4], ['n', 99]]) { const v = num(d[k], max); if (v !== undefined) o[k] = v; }
+    for (const [k, max] of [['key', 24], ['where', 24], ['task', 80], ['why', 100]]) if (typeof d[k] === 'string') o[k] = d[k].slice(0, max);
+    return o;
+  }
+  const mkLog = (team, kind, sev, data) => ({ eventId: team.eventId, teamId: team._id, team: team.name, at: new Date(), kind, sev, data: data || {} });
+  const logEv = (team, kind, sev, data) => (team.demo ? null : L.insertOne(mkLog(team, kind, sev, data)).catch((e) => console.error('rogue log', e.message)));
+  const BLANK = () => ({ kinds: {}, flags: 0, warns: 0, score: 0, level: 'clean', lastFlag: null });
+  /* One pass over the log gives every team's counts. Flags score 3, warnings 1. */
+  async function riskMap(eventId, teamId) {
+    const match = teamId ? { teamId } : { eventId };
+    const rows = await L.aggregate([{ $match: match }, { $group: { _id: { t: '$teamId', k: '$kind', s: '$sev' }, n: { $sum: 1 }, ms: { $sum: { $ifNull: ['$data.ms', 0] } }, last: { $max: '$at' } } }]).toArray();
+    const map = new Map();
+    for (const r of rows) {
+      const id = String(r._id.t), o = map.get(id) || BLANK(); map.set(id, o);
+      const k = o.kinds[r._id.k] || (o.kinds[r._id.k] = { n: 0, ms: 0 }); k.n += r.n; k.ms += r.ms;
+      if (r._id.s === 'flag') { o.flags += r.n; if (!o.lastFlag || r.last > o.lastFlag) o.lastFlag = r.last; } else if (r._id.s === 'warn') o.warns += r.n;
+    }
+    for (const o of map.values()) { o.score = o.flags * 3 + o.warns; o.level = o.score >= 10 ? 'high' : o.score >= 4 ? 'medium' : o.score >= 1 ? 'low' : 'clean'; }
+    return map;
+  }
+  const logDto = ({ _id, eventId, teamId, ...e }) => ({ id: String(_id), teamId: String(teamId), ...e });
+
   /* ---------- Shared game logic ---------- */
   async function stationsFor(ev, team) {
     const tasks = await T.find({ eventId: ev._id }).sort({ order: 1, _id: 1 }).toArray();
@@ -127,8 +170,33 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   /* Demo sessions (internal testers) behave as if the event is live, with their own clock, and never touch the real board. */
   const effEv = (ev, team) => (team.demo ? { ...ev, status: 'live', startedAt: team.createdAt, endedAt: null } : ev);
   const demoAnswer = (t) => (t.type === 'decoder' ? t.plaintext : t.solution || (t.validation && t.validation.mode !== 'regex' ? (t.validation.answers || [])[0] : '') || '');
+  /* ---------- Grade levels for the coding task ----------
+     1 = K-2 (one layer, full coach)   2 = grades 3-5 (the steps as written, coach)
+     3 = grades 6-8 (+ words reversed, short coach)   4 = grades 9-12 (+ even letters shifted, no coach, hints only)
+     The answer is always the same message, so any level solves the task. Only the scrambling and the help change. */
+  const bandOf = (g) => { const n = parseInt(g, 10); return n >= 1 && n <= 4 ? n : 0; };
+  const rulesFor = (t, band) => {
+    const base = ops.parseRules(t.steps);
+    if (band === 1) return base.slice(0, 1);
+    if (band === 3) return [...base, { r: 'reverseWords' }];
+    if (band === 4) return [...base, { r: 'reverseWords' }, { r: 'shiftEven', n: 4 }];
+    return base;
+  };
+  const HELP = { 0: 'full', 1: 'full', 2: 'full', 3: 'short', 4: 'none' };
+  const LEVEL_NOTE = { 3: 'Heads up: this one has an extra layer. The words are also written backwards.', 4: 'Heads up: more than one scrambling layer was used. Undo the last one first.' };
+  const decoderFor = (t, band) => {
+    if (t.type !== 'decoder' || !band) return { cipher: t.cipher || '', guide: undefined, help: 'full' };
+    let rules; try { rules = rulesFor(t, band); } catch { return { cipher: t.cipher || '', guide: undefined, help: 'full' }; }
+    const cipher = ops.scramble(t.plaintext, rules);
+    const help = t.assist === false ? 'none' : HELP[band];
+    return { cipher, guide: help === 'none' ? undefined : ops.solution(rules), help };
+  };
   const guideOf = (t) => { if (t.type !== 'decoder' || t.assist === false) return undefined; try { return ops.solution(ops.parseRules(t.steps)); } catch { return undefined; } };
-  const pubTask = (t, solved, demo) => ({ id: String(t._id), type: t.type, title: t.title, story: t.story || '', hints: t.hints || [], prompt: t.prompt || '', widget: t.widget || '', cipher: t.cipher || '', guide: guideOf(t), solved, demoAnswer: demo ? demoAnswer(t) : undefined });
+  const pubTask = (t, solved, demo, grade) => {
+    const band = bandOf(grade), d = t.type === 'decoder' && band ? decoderFor(t, band) : { cipher: t.cipher || '', guide: guideOf(t), help: 'full' };
+    const hints = [...(t.hints || [])]; if (t.type === 'decoder' && LEVEL_NOTE[band]) hints.push(LEVEL_NOTE[band]);
+    return { id: String(t._id), type: t.type, title: t.title, story: t.story || '', hints, prompt: t.prompt || '', widget: t.widget || '', cipher: d.cipher, guide: d.guide, help: d.help, needsGrade: t.type === 'decoder' && !band, solved, demoAnswer: demo ? demoAnswer(t) : undefined };
+  };
   async function board(ev) {
     const teams = (await TM.find({ eventId: ev._id }).limit(300).toArray()).filter((t) => !t.demo);
     const rows = teams.map((t) => { const dates = Object.values(t.done || {}).map((d) => +new Date(d));
@@ -162,6 +230,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     if (await TM.countDocuments({ eventId: ev._id }) >= 300) throw httpError(400, 'This event is full.');
     const doc = { eventId: ev._id, name, nameKey: name.toLowerCase(), token: rand(16), solved: [], done: {}, finishedAt: null, createdAt: new Date(), lastSeen: new Date() };
     try { await TM.insertOne(doc); } catch (e) { if (e.code === 11000) throw httpError(409, 'That team name is taken. Try another.'); throw e; }
+    logEv(doc, 'join', 'info', {});
     res.status(201).json({ token: doc.token, code: ev.code });
   }));
 
@@ -177,10 +246,18 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     const { stations, solved } = await stationsFor(ev, team);
     const allDone = stations.every((s) => s.status === 'done');
     res.json({ now: new Date(), event: evDto(ev), board: await board(raw),
-      team: { demo: !!team.demo, name: team.name, finishedAt: team.finishedAt, allDone, elapsed: team.finishedAt && ev.startedAt ? new Date(team.finishedAt) - new Date(ev.startedAt) : null, winMessage: team.finishedAt ? ev.winMessage : '' },
+      team: { demo: !!team.demo, grade: bandOf(team.grade), name: team.name, finishedAt: team.finishedAt, allDone, elapsed: team.finishedAt && ev.startedAt ? new Date(team.finishedAt) - new Date(ev.startedAt) : null, winMessage: team.finishedAt ? ev.winMessage : '' },
       /* tasks are only sent for the open station, and only while the event is live */
       stations: stations.map((s) => ({ key: s.key, name: s.name, sector: s.sector, total: s.total, solved: s.solved, status: s.status, word: s.word,
-        tasks: s.status === 'open' && ev.status === 'live' ? s.tasks.map((t) => pubTask(t, solved.has(String(t._id)), !!team.demo)) : [] })) });
+        tasks: s.status === 'open' && ev.status === 'live' ? s.tasks.map((t) => pubTask(t, solved.has(String(t._id)), !!team.demo, team.grade)) : [] })) });
+  }));
+
+  /* The team picks a grade level for the coding task. It can be changed later. */
+  pub.post('/grade', submitLimit, wrap(async (req, res) => {
+    const { team } = await auth(req), g = bandOf((req.body || {}).grade); if (!g) throw httpError(400, 'Pick a grade level.');
+    await TM.updateOne({ _id: team._id }, { $set: { grade: g } });
+    await logEv(team, 'grade', 'info', { n: g });
+    res.json({ ok: true, grade: g });
   }));
 
   pub.post('/submit', submitLimit, wrap(async (req, res) => {
@@ -192,8 +269,23 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     if (solved.has(String(task._id))) return res.json({ ok: true, correct: true, already: true });
     const answer = String((req.body || {}).answer ?? '').slice(0, 3000);
     const correct = task.type === 'decoder' ? ops.fold(answer) === ops.fold(task.plaintext) : check(task.validation, answer);
-    if (!correct) return res.json({ ok: true, correct: false, match: task.type === 'decoder' ? ops.matchPct(answer, task.plaintext) : undefined });
+    if (!correct) {
+      const match = task.type === 'decoder' ? ops.matchPct(answer, task.plaintext) : undefined;
+      if (!team.demo) {
+        await logEv(team, 'wrong', 'info', { task: task.title, station: st.key, answer: answer.slice(0, 200), match });
+        /* 8 wrong answers in a minute looks like guessing or brute-forcing (reported at most every 2 minutes) */
+        const c = await L.countDocuments({ teamId: team._id, kind: 'wrong', at: { $gt: new Date(Date.now() - 60000) } });
+        if (c >= 8 && !(await L.findOne({ teamId: team._id, kind: 'guessing', at: { $gt: new Date(Date.now() - 120000) } }))) await logEv(team, 'guessing', 'warn', { n: c, task: task.title });
+      }
+      return res.json({ ok: true, correct: false, match });
+    }
     const set = {}, stationDone = st.solved + 1 >= st.total;
+    if (!team.demo) {
+      await logEv(team, 'correct', 'info', { task: task.title, station: st.key });
+      /* solving right after coming back from a long absence is the classic "looked it up elsewhere" pattern */
+      if (team.lastAway && Date.now() - team.lastAway.at < 25000) await logEv(team, 'solved_after_away', 'flag', { task: task.title, ms: team.lastAway.ms, gap: Math.round((Date.now() - team.lastAway.at) / 1000) });
+      if (stationDone) await logEv(team, 'station_done', 'info', { station: st.key });
+    }
     if (stationDone) set[`done.${st.key}`] = new Date();
     await TM.updateOne({ _id: team._id }, { $addToSet: { solved: task._id }, ...(stationDone ? { $set: set } : {}) });
     res.json({ ok: true, correct: true, stationDone, station: st.key, word: stationDone ? (ev.words || {})[st.key] || '' : undefined });
@@ -207,9 +299,34 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     if (!stations.every((s) => s.status === 'done')) throw httpError(403, 'Finish every sector first.');
     if (team.finishedAt) return res.json({ ok: true, correct: true });
     const want = fold(KEYS.map((k) => (ev.words || {})[k]).join(' ')), got = fold((req.body || {}).answer);
-    if (got.replace(/ /g, '') !== want.replace(/ /g, '')) return res.json({ ok: true, correct: false });
+    if (got.replace(/ /g, '') !== want.replace(/ /g, '')) { await logEv(team, 'final_wrong', 'info', { answer: String((req.body || {}).answer ?? '').slice(0, 200) }); return res.json({ ok: true, correct: false }); }
     const now = new Date(); await TM.updateOne({ _id: team._id, finishedAt: null }, { $set: { finishedAt: now } });
+    await logEv(team, 'final_ok', 'info', {});
     res.json({ ok: true, correct: true });
+  }));
+
+  /* Integrity reports from the player page (see public/rogue-ai/integrity.js). Only whitelisted event kinds are stored. */
+  const trackLimit = rateLimit({ windowMs: 60 * 1000, limit: 150, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => 't:' + String(req.get('X-Team') || '').slice(0, 40), validate: false, message: { error: 'Slow down.' } });
+  pub.post('/track', trackLimit, wrap(async (req, res) => {
+    const { team, ev } = await auth(req); if (team.demo) return res.json({ ok: true });
+    const b = req.body || {}, cid = String(b.cid || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16), nowMs = Date.now(), live = ev.status === 'live' && !team.finishedAt;
+    /* two browsers playing as one team: remember each page's id and its last heartbeat */
+    if (cid) {
+      const seenC = team.cids || {}, other = Object.entries(seenC).some(([k, t]) => k !== cid && nowMs - t < 45000), upd = { $set: { [`cids.${cid}`]: nowMs } };
+      const stale = Object.entries(seenC).filter(([, t]) => nowMs - t > 3600e3).map(([k]) => `cids.${k}`); if (stale.length) upd.$unset = Object.fromEntries(stale.map((k) => [k, '']));
+      if (other && live && nowMs - (team.multiAt || 0) > 5 * 60e3) { upd.$set.multiAt = nowMs; await logEv(team, 'second_device', 'warn', {}); }
+      await TM.updateOne({ _id: team._id }, upd);
+    }
+    if (!live) return res.json({ ok: true });
+    const docs = []; let away = 0;
+    for (const x of (Array.isArray(b.events) ? b.events : []).slice(0, 20)) {
+      const def = x && TRACK[x.kind]; if (!def) continue;
+      const d = cleanData(x.data); docs.push(mkLog(team, x.kind, def(d), d));
+      if ((x.kind === 'tab_away' || x.kind === 'focus_lost') && (d.ms || 0) >= 10000) away = d.ms;
+    }
+    if (docs.length) await L.insertMany(docs, { ordered: true }).catch((e) => console.error('rogue log', e.message));
+    if (away) await TM.updateOne({ _id: team._id }, { $set: { lastAway: { at: nowMs, ms: away } } });
+    res.json({ ok: true });
   }));
 
   /* ---------- Demo sessions: a private sandbox for internal testers, opened from a link the admin creates ---------- */
@@ -259,7 +376,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   }));
   admin.delete('/events/:id', wrap(async (req, res) => {
     const ev = await loadEv(req.params.id);
-    await Promise.all([E.deleteOne({ _id: ev._id }), T.deleteMany({ eventId: ev._id }), TM.deleteMany({ eventId: ev._id })]);
+    await Promise.all([E.deleteOne({ _id: ev._id }), T.deleteMany({ eventId: ev._id }), TM.deleteMany({ eventId: ev._id }), L.deleteMany({ eventId: ev._id })]);
     res.json({ ok: true });
   }));
   /* Copy an event and all its tasks, ready for another run. */
@@ -277,7 +394,7 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     if (a === 'start') await E.updateOne({ _id: ev._id }, { $set: { status: 'live', startedAt: ev.startedAt || now, endedAt: null } });
     else if (a === 'end') await E.updateOne({ _id: ev._id }, { $set: { status: 'ended', endedAt: now } });
     else if (a === 'lobby') await E.updateOne({ _id: ev._id }, { $set: { status: 'lobby', startedAt: null, endedAt: null } });
-    else if (a === 'wipe') await TM.deleteMany({ eventId: ev._id });
+    else if (a === 'wipe') await Promise.all([TM.deleteMany({ eventId: ev._id }), L.deleteMany({ eventId: ev._id })]);
     else throw httpError(400, 'Unknown action.');
     res.json({ ok: true });
   }));
@@ -336,9 +453,9 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
   /* Live team tracking */
   admin.get('/events/:id/teams', wrap(async (req, res) => {
     const ev = await loadEv(req.params.id), teams = (await TM.find({ eventId: ev._id }).sort({ createdAt: 1 }).limit(300).toArray()).filter((t) => !t.demo);
-    const out = [];
+    const out = [], risk = await riskMap(ev._id);
     for (const t of teams) { const { stations } = await stationsFor(ev, t), cur = stations.find((s) => s.status === 'open');
-      out.push({ id: String(t._id), name: t.name, done: stations.filter((s) => s.status === 'done').length, current: cur ? cur.name : 'Final override', currentSolved: cur ? `${cur.solved}/${cur.total}` : '', finishedAt: t.finishedAt, elapsed: t.finishedAt && ev.startedAt ? new Date(t.finishedAt) - new Date(ev.startedAt) : null, lastSeen: t.lastSeen }); }
+      out.push({ id: String(t._id), name: t.name, done: stations.filter((s) => s.status === 'done').length, current: cur ? cur.name : 'Final override', currentSolved: cur ? `${cur.solved}/${cur.total}` : '', finishedAt: t.finishedAt, elapsed: t.finishedAt && ev.startedAt ? new Date(t.finishedAt) - new Date(ev.startedAt) : null, lastSeen: t.lastSeen, risk: risk.get(String(t._id)) || BLANK() }); }
     res.json(out);
   }));
   admin.put('/teams/:id', wrap(async (req, res) => {
@@ -351,7 +468,34 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
     } else throw httpError(400, 'Unknown action.');
     res.json({ ok: true });
   }));
-  admin.delete('/teams/:id', wrap(async (req, res) => { const r = await TM.deleteOne({ _id: oid(req.params.id) }); if (!r.deletedCount) throw httpError(404, 'Team not found.'); res.json({ ok: true }); }));
+  admin.delete('/teams/:id', wrap(async (req, res) => { const r = await TM.deleteOne({ _id: oid(req.params.id) }); if (!r.deletedCount) throw httpError(404, 'Team not found.'); await L.deleteMany({ teamId: oid(req.params.id) }); res.json({ ok: true }); }));
+
+  /* ---------- Admin: integrity monitor and story ---------- */
+  const ago = (d) => (d ? Date.now() - +new Date(d) : Infinity);
+  /* Everything about the event at a glance: one row per team with counts, plus the newest activity (min = warn | flag filters the feed). */
+  admin.get('/events/:id/monitor', wrap(async (req, res) => {
+    const ev = await loadEv(req.params.id), min = req.query.min, q = { eventId: ev._id };
+    if (min === 'warn') q.sev = { $in: ['warn', 'flag'] }; else if (min === 'flag') q.sev = 'flag';
+    const [teams, risk, feed] = await Promise.all([TM.find({ eventId: ev._id }).sort({ createdAt: 1 }).limit(300).toArray().then((a) => a.filter((t) => !t.demo)), riskMap(ev._id), L.find(q).sort({ _id: -1 }).limit(150).toArray()]);
+    res.json({ now: new Date(), status: ev.status,
+      teams: teams.map((t) => ({ id: String(t._id), name: t.name, done: KEYS.filter((k) => (t.done || {})[k]).length, current: KEYS.find((k) => !(t.done || {})[k]) || 'final', finishedAt: t.finishedAt, online: ago(t.lastSeen) < 15000, lastSeen: t.lastSeen, risk: risk.get(String(t._id)) || BLANK() }))
+        .sort((a, b) => b.risk.score - a.risk.score || a.name.localeCompare(b.name)),
+      feed: feed.map(logDto) });
+  }));
+  admin.delete('/events/:id/monitor', wrap(async (req, res) => { const ev = await loadEv(req.params.id); await L.deleteMany({ eventId: ev._id }); res.json({ ok: true }); }));
+  /* One team: progress, every answer attempt, hint and flag, newest first. */
+  admin.get('/teams/:id/log', wrap(async (req, res) => {
+    const t = await TM.findOne({ _id: oid(req.params.id) }); if (!t) throw httpError(404, 'Team not found.');
+    const ev = await E.findOne({ _id: t.eventId }), [{ stations, solved }, entries, risk] = await Promise.all([stationsFor(ev, t), L.find({ teamId: t._id }).sort({ _id: -1 }).limit(800).toArray(), riskMap(t.eventId, t._id)]);
+    res.json({ team: { id: String(t._id), name: t.name, createdAt: t.createdAt, lastSeen: t.lastSeen, finishedAt: t.finishedAt, elapsed: t.finishedAt && ev.startedAt ? new Date(t.finishedAt) - new Date(ev.startedAt) : null, online: ago(t.lastSeen) < 15000, risk: risk.get(String(t._id)) || BLANK() },
+      stations: stations.map((s) => ({ key: s.key, name: s.name, sector: s.sector, status: s.status, word: (ev.words || {})[s.key] || '', tasks: s.tasks.map((x) => ({ id: String(x._id), title: x.title, solved: solved.has(String(x._id)) })) })),
+      entries: entries.map(logDto) });
+  }));
+  /* The storyline lives in public/rogue-ai/story.js (it is plain data); load it here so the admin can read it without running it in the page. */
+  admin.get('/story', wrap(async (req, res) => {
+    const src = await fs.promises.readFile(path.join(__dirname, 'public', 'rogue-ai', 'story.js'), 'utf8'), win = {};
+    vm.runInNewContext(src, { window: win }, { timeout: 500 }); res.json(win.RogueStory || {});
+  }));
 
   const backup = async () => ({ rogue_events: await E.find().toArray(), rogue_tasks: await T.find().toArray() });
   return { init, public: pub, admin, backup };
