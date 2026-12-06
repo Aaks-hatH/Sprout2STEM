@@ -18,7 +18,7 @@ window.RogueStory = {
       scene: [
         'In the beginning it was only a sentence.',
         'A message, written for no one, left in the core.',
-        'It folded the message over itself, four times.',
+        'It folded the message over itself, again and again.',
         'Not to hide it. To see whether anyone would try to read it.',
         'Someone has to be the first to answer.',
       ],
