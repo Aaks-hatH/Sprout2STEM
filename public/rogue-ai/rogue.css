@@ -162,3 +162,13 @@ body.cine .pop{animation-play-state:paused}
 
 @media (max-width:900px){.main{grid-template-columns:1fr}.lab-grid{grid-template-columns:1fr}.pal{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}.node{min-width:104px}.cine .bar.top{top:6vh}.cine .bar.bot{bottom:6vh}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.pop,.cine .stamp,.cine .ctitle{opacity:1!important;transform:none!important;filter:none!important}.grain{display:none}}
+
+/* ---------- Coach (guided mode) ---------- */
+.coach{border:1px solid var(--c);background:#02080a;padding:1.1rem 1.3rem;display:grid;gap:.9rem}
+.coach .cap{color:var(--c);margin:0}
+.coach .cnow{font:500 1.35rem/1.55 var(--read);color:var(--tx);max-width:34em}
+.coach .btn{justify-self:start}
+.csteps{list-style:none;margin:0;padding:0;display:grid;gap:.35rem;font:400 1rem var(--mono)}
+.csteps li{display:flex;gap:.7rem;color:var(--mu)}.csteps li span{width:1.2rem;flex:none}
+.csteps li.done{color:var(--g)}.csteps li.now{color:var(--tx);font-weight:600}
+.pal button.nudge{box-shadow:0 0 0 2px var(--c),0 0 26px rgba(95,216,238,.55);background:rgba(95,216,238,.14);animation:pulse 1.8s infinite;--col:var(--c)}
