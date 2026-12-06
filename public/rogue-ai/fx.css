@@ -1,0 +1,109 @@
+/* ROGUE AI: cinematic effects (see fx.js). Loaded after rogue.css. */
+
+/* Falling code behind the join and lobby screens */
+#fx{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity 1.4s}
+#fx.on{opacity:.4}#fx.on.win{opacity:.35}
+
+/* Hazard rails, a slow red scan line and a pulsing eye on the join page and lobby */
+body.sc-join::before,body.sc-join::after,body.sc-lobby::before,body.sc-lobby::after{content:"";position:fixed;left:0;right:0;height:8px;z-index:39;pointer-events:none;opacity:.55;background:repeating-linear-gradient(-45deg,var(--red) 0 12px,#000 12px 24px);background-size:34px 34px;animation:rail 1.6s linear infinite}
+body.sc-join::before,body.sc-lobby::before{top:0}body.sc-join::after,body.sc-lobby::after{bottom:0;animation-direction:reverse}
+@keyframes rail{to{background-position:34px 0}}
+.vig::after{content:"";position:absolute;left:0;right:0;height:18vh;top:-20vh;background:linear-gradient(transparent,rgba(255,59,74,.07),transparent);opacity:0}
+body.sc-join .vig::after,body.sc-lobby .vig::after{opacity:1;animation:sweep 6s linear infinite}
+@keyframes sweep{to{top:110vh}}
+.eye{animation:wake 2.6s cubic-bezier(.3,.7,.2,1) both,beat 2.4s ease-in-out 2.6s infinite}
+@keyframes beat{0%,100%{filter:drop-shadow(0 0 24px rgba(255,59,74,.5))}50%{filter:drop-shadow(0 0 56px rgba(255,59,74,.95))}}
+.eye.track .iris{animation:none;transform:translate(var(--ix,0px),var(--iy,0px));transition:transform .12s ease-out}
+body.sc-join .glitch,body.sc-lobby .glitch{text-shadow:0 0 44px rgba(255,59,74,.5)}
+body.sc-join .btn[type=submit]{border-color:var(--red);color:var(--red);animation:throb 2.2s ease-in-out infinite}
+body.sc-join .btn[type=submit]:hover:not(:disabled){background:var(--red);color:#000}
+@keyframes throb{0%,100%{box-shadow:0 0 0 rgba(255,59,74,0)}50%{box-shadow:0 0 28px rgba(255,59,74,.45)}}
+body.sc-join .in:focus{border-color:var(--red);box-shadow:0 0 0 3px rgba(255,59,74,.2),0 0 24px rgba(255,59,74,.25)}
+.jolt{animation:jolt .24s steps(2)}
+@keyframes jolt{0%{transform:translate(-4px,1px) skewX(2deg);filter:hue-rotate(40deg) saturate(2)}50%{transform:translate(5px,-1px) skewX(-2deg)}100%{transform:none}}
+
+.fx-status{display:grid;grid-template-columns:repeat(3,1fr);gap:.6rem;border:1px solid rgba(255,59,74,.35);background:rgba(255,59,74,.05);padding:.6rem .5rem}
+.fx-cell small{display:block;color:var(--mu);font-size:.68rem;letter-spacing:.16em}
+.fx-cell b{display:block;color:var(--red);font:600 .9rem var(--mono);animation:flick 4s infinite}
+.fx-cell:nth-child(2) b{animation-delay:1.3s}.fx-cell:nth-child(3) b{animation-delay:2.6s}
+@keyframes flick{0%,92%,100%{opacity:1}93%{opacity:.2}95%{opacity:1}97%{opacity:.35}}
+.fx-ticker{overflow:hidden;border-block:1px solid rgba(255,59,74,.4);background:rgba(255,59,74,.06);padding:.35rem 0;white-space:nowrap}
+.fx-tk{display:inline-block;font:500 .78rem var(--mono);letter-spacing:.2em;color:var(--red);animation:tk 32s linear infinite}
+@keyframes tk{to{transform:translateX(-25%)}}
+
+/* Lobby: heartbeat, awakening meter and whispers */
+.fx-lobby{display:grid;gap:.9rem;width:100%}
+.ecg{width:100%;height:64px}.ecg svg{width:100%;height:100%;display:block}
+.ecg path{fill:none;stroke-width:2;vector-effect:non-scaling-stroke}.ecg .bg{stroke:rgba(255,59,74,.2)}
+.ecg .pulse{stroke:var(--red);stroke-dasharray:28 72;filter:drop-shadow(0 0 5px var(--red));animation:ecg 2.4s linear infinite}
+@keyframes ecg{from{stroke-dashoffset:28}to{stroke-dashoffset:-72}}
+.fx-meter{display:grid;gap:.35rem;text-align:left}
+.fx-meter small{display:flex;justify-content:space-between;letter-spacing:.2em;color:var(--mu);font-size:.72rem}
+.fx-meter i{display:block;height:6px;background:rgba(255,255,255,.08)}
+.fx-meter i::after{content:"";display:block;height:100%;background:linear-gradient(90deg,var(--red),#ff9aa3);box-shadow:0 0 12px var(--red);animation:wakeup 5s ease-in-out infinite alternate}
+@keyframes wakeup{from{width:72%}to{width:97%}}
+.whisper{min-height:1.8em;font:italic 400 1.1rem var(--read);color:#ffb3ba;transition:opacity .5s,filter .5s}.whisper.swap{opacity:0;filter:blur(6px)}
+
+/* Flashes, screen shake and the floating damage number */
+.fxflash{position:fixed;inset:0;z-index:90;pointer-events:none;animation:fl .5s ease-out forwards}
+.fxflash.red{background:rgba(255,59,74,.4)}.fxflash.white{background:#fff}.fxflash.green{background:rgba(93,255,160,.28)}
+.fxflash.miss{background:radial-gradient(transparent 30%,rgba(255,59,74,.55))}
+@keyframes fl{from{opacity:1}to{opacity:0}}
+.shake{animation:shk .45s linear}.shake-big{animation:shk .9s linear}
+@keyframes shk{0%,100%{transform:none}10%{transform:translate(-8px,4px)}20%{transform:translate(7px,-5px)}30%{transform:translate(-6px,-3px)}40%{transform:translate(6px,5px)}50%{transform:translate(-4px,2px)}60%{transform:translate(4px,-3px)}70%{transform:translate(-2px,2px)}80%{transform:translate(2px,-1px)}}
+.dmg{position:fixed;left:50%;top:10%;transform:translateX(-50%);z-index:80;pointer-events:none;text-align:center;animation:dmg 1.8s ease-out forwards}
+.dmg b{display:block;font:700 clamp(3rem,12vw,6rem)/1 var(--mono);color:#fff;text-shadow:0 0 30px var(--red),0 0 70px var(--red)}
+.dmg small{letter-spacing:.4em;color:var(--red);font-size:.9rem}
+@keyframes dmg{0%{opacity:0;transform:translate(-50%,20px) scale(1.6)}12%{opacity:1;transform:translate(-50%,0) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-50px)}}
+
+/* The breach sequence after the event code is accepted */
+.overlay.breach{z-index:66;background:#000;overflow:hidden}
+.b-wrap{width:min(640px,100%);display:grid;gap:1.1rem}
+.b-term{font:500 1rem/1.9 var(--mono);color:var(--g);text-align:left;display:grid;min-height:9.6rem;align-content:start}
+.b-row{display:flex;justify-content:space-between;gap:1rem;animation:pop .3s both}.b-row b{color:var(--g)}
+.b-row.bad,.b-row.bad b{color:var(--red)}.b-row.bad b{animation:blink .4s steps(1) infinite}
+.b-bar{height:6px;background:rgba(255,255,255,.1)}.b-bar i{display:block;height:100%;width:0;background:var(--g);box-shadow:0 0 14px var(--g)}
+.b-big{font:500 clamp(2rem,8vw,4.4rem)/1.1 var(--disp);letter-spacing:.16em;min-height:1.2em;text-align:center;margin-top:.6rem}
+.b-big.ok-big{color:var(--g);text-shadow:0 0 40px rgba(93,255,160,.6);animation:slamIn .5s cubic-bezier(.2,.9,.2,1)}
+.b-big.red-big{color:var(--red);text-shadow:0 0 40px rgba(255,59,74,.7);animation:slamIn .5s cubic-bezier(.2,.9,.2,1)}
+@keyframes slamIn{from{transform:scale(2.2);opacity:0}to{transform:none;opacity:1}}
+.overlay .skip{position:absolute;right:1.2rem;bottom:1.2rem;z-index:5;color:var(--mu);text-decoration:none}
+
+/* The boss-fight intro and the defeat finale */
+.overlay.boss,.overlay.down{z-index:66;overflow:hidden;background:radial-gradient(ellipse at center,#2a0408 0,#000 70%)}
+.b-stage{width:min(900px,100%);display:grid;gap:1.3rem;justify-items:center;text-align:center;position:relative;z-index:2}
+.haz{position:absolute;left:0;right:0;height:min(9vh,70px);background:repeating-linear-gradient(-45deg,var(--red) 0 22px,#000 22px 44px);background-size:62px 62px;animation:rail 1s linear infinite;opacity:.85}
+.haz.top{top:6vh}.haz.bot{bottom:6vh;animation-direction:reverse}
+.b-warn{display:flex;gap:1.2rem;align-items:center;font:600 clamp(2.2rem,10vw,6rem)/1 var(--mono);letter-spacing:.14em;color:var(--red);text-shadow:0 0 40px var(--red);animation:alarm .5s steps(1) infinite}.b-warn.off{display:none}
+@keyframes alarm{50%{opacity:.25}}
+.b-line{font:500 clamp(.95rem,3.4vw,1.5rem) var(--mono);letter-spacing:.14em;color:var(--tx);min-height:2.4em}
+.b-card{display:grid;gap:.8rem;justify-items:center;width:min(720px,100%)}.b-card[hidden]{display:none}
+.b-name{font-size:clamp(3rem,13vw,7.5rem)!important;color:var(--red);text-shadow:0 0 60px rgba(255,59,74,.7);letter-spacing:.12em}
+.b-card.show .b-name{animation:slamIn .6s cubic-bezier(.2,.9,.2,1)}
+.b-role{letter-spacing:.3em;color:var(--mu);font-size:.9rem}
+.b-hp{width:100%;height:20px;border:1px solid var(--red);padding:2px;background:#120406}
+.b-hp i{display:block;height:100%;width:0;background:repeating-linear-gradient(90deg,var(--red) 0 14px,#7a1220 14px 16px);box-shadow:0 0 18px var(--red);transition:width 1.6s steps(24)}
+.down .b-hp i{transition:width 1.1s steps(24)}
+.b-hpm{font-size:.85rem;color:var(--red);letter-spacing:.3em}
+.b-count{font:600 clamp(5rem,22vw,11rem)/1 var(--disp);color:var(--tx);text-shadow:0 0 80px var(--red);min-height:1em}.b-count.hit{animation:slamIn .45s cubic-bezier(.2,.9,.2,1)}
+.b-fight{font:700 clamp(3.6rem,18vw,10rem)/1 var(--mono);letter-spacing:.06em;color:#fff;text-shadow:0 0 30px var(--red),0 0 90px var(--red);animation:slamIn .5s}.b-fight[hidden]{display:none}
+.b-fight.dead{color:var(--g);text-shadow:0 0 40px rgba(93,255,160,.7)}
+
+/* The boss health bar above the timeline during play */
+.bossbar{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:.8rem;padding:.5rem 1.2rem;background:rgba(10,2,4,.92);border-bottom:1px solid rgba(255,59,74,.35)}
+.bb-name{font:600 .85rem var(--mono);letter-spacing:.18em;color:var(--red);white-space:nowrap}.bb-name small{color:var(--mu);margin-left:.7rem;letter-spacing:.14em;font-weight:400}
+.bb-track{position:relative;height:12px;background:#1a0709;border:1px solid rgba(255,59,74,.5);overflow:hidden}
+.bb-ghost,.bb-fill{position:absolute;left:0;top:0;bottom:0;display:block}
+.bb-ghost{background:#fff;opacity:.85;transition:width 1.2s ease .7s}
+.bb-fill{background:repeating-linear-gradient(90deg,var(--red) 0 10px,#8d1626 10px 12px);box-shadow:0 0 12px var(--red);transition:width .9s cubic-bezier(.3,.7,.2,1)}
+.bb-pc{font:600 .9rem var(--mono);color:var(--tx);min-width:3.5ch;text-align:right}
+@media (max-width:560px){.bb-name small{display:none}.fx-status{grid-template-columns:1fr}}
+
+@media (prefers-reduced-motion:reduce){#fx{display:none}.haz,.fx-tk,.ecg .pulse,.b-warn,body.sc-join::before,body.sc-join::after,body.sc-lobby::before,body.sc-lobby::after,.vig::after,.eye{animation:none!important}.jolt,.shake,.shake-big{animation:none}}
+
+/* Layout polish: the ticker and status strip sit at the page edges so the form stays on screen; softer rain behind text */
+.fx-ticker{position:fixed;top:8px;left:0;right:0;z-index:38}
+.fx-status{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);width:min(620px,calc(100% - 2rem));z-index:38;background:rgba(0,0,0,.6)}
+@media (max-height:880px){.fx-status{display:none}}
+#fx.on{opacity:.3}
+body.sc-join .lede,body.sc-lobby .lede,body.sc-lobby .ok,body.sc-lobby .mute,body.sc-join .lab{text-shadow:0 0 10px #000,0 0 4px #000}
