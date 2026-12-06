@@ -1,5 +1,5 @@
 'use strict';
-/* ROGUE AI: the built-in tasks for the Science, Logic and Fun sectors (Coding keeps its cipher decoder as the last task, Math is left empty on purpose).
+/* ROGUE AI: the built-in tasks for the Science, Logic and Fun sectors (Coding keeps its cipher decoder as the last task).
    Edit the wording here, or change any task later in the admin page. Answers stay on the server.
    They are loaded into a new event when the database is first created, and they replace the old "Placeholder" tasks in the ROGUE demo event. */
 
@@ -110,6 +110,53 @@ const science = [
   },
 ];
 
+/* ---------- Math: the Vault Sector ----------
+   Patterns, rules and equations, taught through one test sprout the AI keeps in a jar. Easy numbers, one new idea at a time.
+   Task 3 uses the Growth Lab widget and task 4 uses the Seed Vault widget (both in public/rogue-ai/widgets.js).
+   Task 5 asks what a straight-line model leaves out, so players think about when a model stops being true. */
+const math = [
+  {
+    station: 'math', type: 'question', title: 'Vault 1: Spot the pattern',
+    story: 'Deep under the facility, the AI keeps one test sprout in a glass jar. It measures the sprout every morning, because numbers are the only thing it trusts. It wants to predict tomorrow’s height, but first it must find the pattern. When a sprout grows by the same amount every day, the growth is steady. Steady growth is called linear. To find the pattern, subtract each height from the next one. If the answer is always the same, you have found the growth per day.',
+    prompt: 'The AI’s measurements:\n\nDay 0 | 2 cm\nDay 1 | 5 cm\nDay 2 | 8 cm\nDay 3 | 11 cm\n\nStep 1. How many centimeters does the sprout grow each day? (Subtract 2 from 5, then 5 from 8.)\nStep 2. Keep the pattern going. How tall is it on Day 4?\nStep 3. How tall is it on Day 5?\n\nType the three numbers in order.',
+    validation: { mode: 'regex', answers: [`^\\s*3${SEP1}14${SEP1}17\\s*$`] },
+    solution: '3 14 17',
+    hints: ['Subtract each height from the one after it: 5 − 2, then 8 − 5, then 11 − 8.', 'It grows 3 cm every day. Day 4 is Day 3 plus 3, so 11 + 3.', 'Day 4 is 14 cm and Day 5 is 14 + 3 = 17 cm. The answer is 3 14 17.'],
+  },
+  {
+    station: 'math', type: 'question', title: 'Vault 2: Write the rule',
+    story: 'Counting day after day is slow, and the AI wants the height of the sprout on Day 100. So it needs a rule. A rule uses a letter or a word for the number that changes. Here the number that changes is the day. The sprout started at 2 cm and grows 3 cm every day, so the rule is: height = 3 × day + 2. To use the rule, swap the word day for a real number and work it out. To go the other way, ask what day gives the height you want.',
+    prompt: 'The rule is:  height = 3 × day + 2\n\nStep 1. Put Day 10 into the rule. What is the height? (3 × 10 = 30, then add 2.)\nStep 2. On which day is the sprout 26 cm tall? Work backwards: take away the 2, then divide by 3.\nStep 3. What does the 2 in the rule mean?\n   A. The starting height, on Day 0.\n   B. How much the sprout grows each day.\n\nType the two numbers, then your letter.',
+    validation: { mode: 'regex', answers: [`^\\s*32${SEP1}8${SEP1}A\\s*$`] },
+    solution: '32 8 A',
+    hints: ['Step 1: multiply first, then add. 3 × 10 + 2.', 'Step 2: 26 − 2 = 24, and 24 ÷ 3 = 8.', 'The 2 is how tall it was before any growing happened, which is Day 0, so the letter is A. The answer is 32 8 A.'],
+  },
+  {
+    station: 'math', type: 'question', widget: 'grow', title: 'Vault 3: Fit the line',
+    story: 'The AI has new measurements and no rule for them. Scientists find a rule by drawing a line through the data. A line has two settings. One is where it starts when the day is 0. The other is how steeply it climbs, which is the growth per day. If the line passes through every dot, the rule fits. Use the Growth Lab below: move both sliders until the line goes through all four dots.',
+    prompt: 'The measurements:\n\nDay 0 | 4 cm\nDay 2 | 10 cm\nDay 4 | 16 cm\nDay 6 | 22 cm\n\nStep 1. Use the sliders in the Growth Lab to make the line fit. How many cm per day does the line climb?\nStep 2. What is the starting height?\nStep 3. Use your rule (height = growth × day + start) to predict the height on Day 10, which is beyond the graph.\n\nType the three numbers in order.',
+    validation: { mode: 'regex', answers: [`^\\s*3${SEP1}4${SEP1}34\\s*$`] },
+    solution: '3 4 34',
+    hints: ['Set the starting height first. Where does the line need to be on Day 0?', 'Start 4, then raise the growth per day until the line hits every dot. Notice 4, 10, 16, 22 go up by 6 every 2 days.', 'The rule is height = 3 × day + 4, so Day 10 is 3 × 10 + 4 = 34. The answer is 3 4 34.'],
+  },
+  {
+    station: 'math', type: 'question', widget: 'vault', title: 'Vault 4: The Seed Vault',
+    story: 'At the heart of the sector sits the vault. Its lock has four dials, and each dial hides one number inside an equation. An equation is a balance. The left side and the right side must be equal. To solve one, undo the steps in reverse order. And then you always check: put your answer back in and see if the balance holds. A good mathematician never skips the check. The widget below does the check for you, so use it to catch mistakes.',
+    prompt: 'Each dial has an equation with the letter x. Find the number that makes both sides equal.\n\nDial 1:  x + 7 = 15\nDial 2:  3 × x = 27\nDial 3:  2 × x + 4 = 18\nDial 4:  x ÷ 2 − 1 = 5\n\nStep 1. Solve each equation. Undo the steps backwards, for example for Dial 1, 15 − 7.\nStep 2. Set each dial and watch the check line turn green.\nStep 3. Press “Put this code in the answer box”, or type the four numbers with dashes between them, then Submit.',
+    validation: { mode: 'regex', answers: [`^\\s*8${SEP}9${SEP}7${SEP}12\\s*$`] },
+    solution: '8-9-7-12',
+    hints: ['Dial 1: what number plus 7 makes 15? Dial 2: what number times 3 makes 27?', 'Dial 3: take away 4 from 18 to get 14, then divide by 2. Dial 4: add 1 to 5 to get 6, then multiply by 2.', 'The four numbers are 8, 9, 7 and 12. The code is 8-9-7-12.'],
+  },
+  {
+    station: 'math', type: 'question', title: 'Vault 5: When the model breaks',
+    story: 'The vault opens, and the AI is quiet for a moment. It asks one more question: how tall will the sprout be on Day 100? A model is a rule that predicts the real world. A good scientist always asks where the model stops being true. Our rule makes a straight line, so it says the sprout adds the same height forever. But real sprouts need light, space and nutrients. They grow fast at first, then slow down, then stop.',
+    prompt: 'The model is:  height = 3 × day + 4\n\nStep 1. What height does the model predict for Day 100?\nStep 2. A real sprout will not be that tall. Which is the best reason?\n   A. Real sprouts slow down and stop growing, but the straight-line model never does.\n   B. The multiplication was done wrong.\nStep 3. What one word is the shape of a graph that grows by the same amount every day? It starts with L.\n\nType the number, your letter, then the word.',
+    validation: { mode: 'regex', answers: [`^\\s*304${SEP1}A${SEP1}line\\s*$`] },
+    solution: '304 A line',
+    hints: ['Put Day 100 into the rule: 3 × 100 + 4.', '300 + 4 = 304 cm, which is taller than a house. The reason is not a calculation mistake.', 'Real growth slows down, so the letter is A, and steady growth draws a straight line. The answer is 304 A line.'],
+  },
+];
+
 const logic = [
   {
     station: 'logic', type: 'question', widget: 'logic', title: 'The Three Gates',
@@ -140,4 +187,4 @@ const oldSets = {
   coding: [['Decrypt the core transmission']],
 };
 
-module.exports = { sectorTasks: { coding, science, logic, fun }, oldSets };
+module.exports = { sectorTasks: { coding, science, math, logic, fun }, oldSets };
