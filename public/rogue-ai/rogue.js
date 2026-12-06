@@ -199,11 +199,12 @@ function questionView(t) {
 function decoderView(t) {
   if (t.solved) return h('div', { class: 'solved' }, '✔ Message decoded');
   const firstHelp = !localStorage.getItem('rogue_help'); try { localStorage.setItem('rogue_help', '1'); } catch { /* ignore */ }
-  const key = 'rogue_prog2_' + t.id, mkId = () => Math.random().toString(36).slice(2, 9), D = O.DEFS;
+  const key = 'rogue_prog3_' + t.id, mkId = () => Math.random().toString(36).slice(2, 9), D = O.DEFS;
   const mk = (ty) => ({ id: mkId(), t: ty, a: O.defaultArgs(ty), c: D[ty].container ? [] : undefined, e: D[ty].hasElse ? [] : undefined });
   const clean = (arr, depth = 0) => (Array.isArray(arr) && depth < 5 ? arr : []).filter((b) => b && D[b.t]).slice(0, 80).map((b) => ({ id: mkId(), t: b.t, a: { ...O.defaultArgs(b.t), ...(b.a || {}) }, c: D[b.t].container ? clean(b.c, depth + 1) : undefined, e: D[b.t].hasElse ? clean(b.e, depth + 1) : undefined }));
   let prog; try { prog = clean(JSON.parse(localStorage.getItem(key))); } catch { prog = []; }
-  if (!prog.length) prog = [mk('each')]; /* start with the loop in place */
+  const starter = () => { const l = mk('each'); l.c.push(mk('add')); return [l]; }; /* the loop and "add ch to output" are already in place */
+  if (!prog.length) prog = starter();
   let focus = null; /* { id, w: 'c' | 'e' }: which list a tapped block goes into */
   const save = () => { try { localStorage.setItem(key, JSON.stringify(prog)); } catch { /* ignore */ } };
   const lists = (b) => [b.c, b.e].filter(Boolean);
@@ -222,7 +223,9 @@ function decoderView(t) {
     else if (focus) { const f = find(focus.id); target = f && f.block[focus.w]; }
     if (!target) { const lp = prog.filter((b) => b.t === 'each').pop(); target = lp && lp.c; }
     if (!target) return toast('Put a "for each character" loop in first, then add blocks inside it.');
-    target.push(mk(ty)); draw(); sfx.ok();
+    const nb = mk(ty), last = target[target.length - 1];
+    if (!D[ty].root && D[ty].cat !== 'Output' && last && last.t === 'add') target.splice(target.length - 1, 0, nb); else target.push(nb);
+    draw(); sfx.ok();
   }
   function drop(arr, l, e) {
     let p; try { p = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { return; }
@@ -283,13 +286,16 @@ function decoderView(t) {
     } catch (x) { fb.className = 'fb bad'; fb.textContent = x.message; } finally { refreshOut(); } });
   draw();
   return h('div', { class: 'stack' },
-    h('details', { class: 'help', ...(firstHelp ? { open: true } : {}) }, h('summary', {}, 'How the decoder works (read this first)'), h('div', {},
-      h('p', {}, 'You are writing a tiny program. A ', h('b', {}, 'for each character'), ' loop walks through the text one character at a time and builds a brand new text.'),
-      h('ul', {}, h('li', {}, h('b', {}, 'ch'), ' is the current character. ', h('b', {}, 'i'), ' is its position, counting from 0.'), h('li', {}, 'Blocks run top to bottom. ', h('b', {}, 'if'), ' blocks choose what to do with ch.'), h('li', {}, 'A character only survives if you ', h('b', {}, 'add ch to output'), '.'), h('li', {}, 'Blocks on the top level (outside loops) run in order too, and each loop replaces the text with its output.'), h('li', {}, 'You can use more than one loop. The AI scrambled in several passes, so you will probably need to undo them in reverse.')))),
+    h('details', { class: 'help', ...(firstHelp ? { open: true } : {}) }, h('summary', {}, 'How to decode (read this first)'), h('div', {},
+      h('p', {}, 'The AI scrambled the message in steps. You undo the steps, ', h('b', {}, 'last step first'), '.'),
+      h('ul', {}, h('li', {}, 'The ', h('b', {}, 'for each character'), ' loop goes through the message one letter at a time. ', h('b', {}, 'ch'), ' is the letter it is on.'),
+        h('li', {}, 'Tap a block in the toolbox to add it. Tapped blocks go inside the loop, just above ', h('b', {}, 'add ch to output'), '.'),
+        h('li', {}, 'Blocks about the ', h('b', {}, 'whole text'), ' (like reverse) go outside the loop. Tap one and it lands below the loop.'),
+        h('li', {}, 'Watch the green preview. When it reads like English, press ', h('b', {}, 'Transmit to core'), '.')))),
     h('div', {}, h('p', { class: 'cap' }, '▸ Intercepted signal (scrambled by the rogue AI)'), h('div', { class: 'term cipher' }, t.cipher)),
     h('div', { class: 'lab-grid' }, h('div', {}, h('p', { class: 'cap' }, '▸ Toolbox'), pal), h('div', {}, h('p', { class: 'cap' }, '▸ Your program (runs top to bottom)'), ws),
       h('div', { class: 'out-col' }, h('p', { class: 'cap' }, '▸ Program output (live preview)'), outEl, fb, meter,
-        h('div', { class: 'ans' }, send, h('button', { class: 'btn alt', type: 'button', onclick: () => { prog = [mk('each')]; focus = null; draw(); } }, 'Start over')))),
+        h('div', { class: 'ans' }, send, h('button', { class: 'btn alt', type: 'button', onclick: () => { prog = starter(); focus = null; draw(); } }, 'Start over')))),
     hintsView(t));
 }
 
