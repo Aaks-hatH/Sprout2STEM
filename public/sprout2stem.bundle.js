@@ -116,7 +116,7 @@
   ];
 
   const DEPARTMENT_DESCRIPTIONS = {
-    All: 'Showing all fourteen members.',
+    All: 'Showing all members.',
     Coding: 'Programming and software development.',
     Mathematics: 'Mathematical reasoning and problem-solving.',
     Marketing: 'Brand, social media, and chapter photography.',
@@ -309,11 +309,12 @@
           if (Array.isArray(c.faq) && c.faq.length) FAQ_ITEMS.splice(0, FAQ_ITEMS.length, ...c.faq);
           if (Array.isArray(c.team)) {
             CHAPTER_STATS[0].numeric = c.team.length;
+            CHAPTER_STATS[0].value = String(c.team.length);
             DEPARTMENT_DESCRIPTIONS.All = 'Showing all ' + c.team.length + ' members.';
           }
           return c;
         })
-        .catch(() => null); /* offline or static hosting: keep the built-in content */
+        .catch((err) => { console.warn('Sprout2STEM: could not load /api/content, so the site is showing its built-in content, not what is in the admin.', err); return null; }); /* offline or static hosting: keep the built-in content */
     }
     return contentPromise;
   }
@@ -2100,7 +2101,7 @@
 
     const visibleMembers = useMemo(() => {
       if (deptFilter === 'All') return roster;
-      return roster.filter((m) => m.departments.includes(deptFilter));
+      return roster.filter((m) => (m.departments || []).includes(deptFilter));
     }, [roster, deptFilter]);
 
     return h(
@@ -2148,18 +2149,18 @@
                     : null
                 )
               ),
-              member.roles.length > 0
+              (member.roles || []).length > 0
                 ? h(
                     'div',
                     { style: { fontSize: '0.86rem', color: 'var(--cp-yellow)', fontWeight: 600 } },
-                    member.roles.join(' • ')
+                    (member.roles || []).join(' • ')
                   )
                 : member.isPresident ? null : h('div', { style: { fontSize: '0.84rem', color: 'var(--cp-muted)' } }, 'Chapter Member'),
-              member.departments.length > 0
+              (member.departments || []).length > 0
                 ? h(
                     'div',
                     { className: 'cp-chips', style: { marginTop: 'auto' } },
-                    member.departments.map((d) => h('span', { key: d, className: 'cp-chip' }, d))
+                    (member.departments || []).map((d) => h('span', { key: d, className: 'cp-chip' }, d))
                   )
                 : null
             )
