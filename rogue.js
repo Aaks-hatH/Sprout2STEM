@@ -9,7 +9,7 @@ const vm = require('vm');
 const rateLimit = require('express-rate-limit');
 const ops = require('./public/rogue-ai/ops.js');
 const coding = require('./rogue-coding');
-const { sectorTasks, oldScience, oldLogic } = require('./rogue-tasks');
+const { sectorTasks, oldScience, oldLogic, paperLogic, oldFun } = require('./rogue-tasks');
 
 const STATIONS = [
   { key: 'coding', name: 'Coding', sector: 'Core Sector' },
@@ -20,7 +20,7 @@ const STATIONS = [
 ];
 const KEYS = STATIONS.map((s) => s.key);
 const TYPES = ['decoder', 'question'];
-const WIDGETS = ['dna', 'logic', 'echo']; /* interactive helpers a question can show; drawn by public/rogue-ai/widgets.js */
+const WIDGETS = ['dna', 'logic', 'echo', 'grow', 'vault', 'floorplan', 'keygrid', 'patrol', 'smash', 'paddle', 'slide']; /* interactive helpers a question can show; drawn by public/rogue-ai/widgets.js */
 const MODES = ['text', 'exact', 'number', 'contains', 'regex'];
 const str = (max) => (v) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const strList = (max, n) => (v) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split('\n') : []).map(str(max)).filter(Boolean).slice(0, n);
@@ -116,6 +116,23 @@ module.exports = function makeRogue({ db, express, wrap, httpError, oid }) {
       await T.updateMany({ eventId: ev._id, order: { $gt: base } }, { $inc: { order: sectorTasks.logic.length - 1 } });
       await T.insertMany(sectorTasks.logic.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: base + i })));
       console.log('Rogue AI: replaced the Logic task with the paper puzzles');
+    }
+    /* The paper Logic puzzles get their on-screen boards. Only a task that still has its stock title, answer and no widget is touched. */
+    const lg2 = await T.find({ eventId: ev._id, station: 'logic' }).toArray();
+    for (const t of lg2) {
+      const i = paperLogic.titles.indexOf(t.title), fresh = sectorTasks.logic[i];
+      if (i < 0 || t.widget || t.solution !== paperLogic.solutions[i]) continue;
+      await T.updateOne({ _id: t._id }, { $set: { widget: fresh.widget, story: fresh.story, prompt: fresh.prompt, hints: fresh.hints } });
+      console.log(`Rogue AI: added the interactive board to the Logic task "${t.title}"`);
+    }
+    /* The Echo game is swapped for the three-cabinet arcade, but only if nobody has edited it. */
+    const fn = await T.find({ eventId: ev._id, station: 'fun' }).sort({ order: 1 }).toArray();
+    if (fn.length === 1 && fn[0].title === oldFun.title && ((fn[0].validation || {}).answers || [])[0] === oldFun.answer) {
+      const base = fn[0].order || 0;
+      await T.deleteMany({ _id: fn[0]._id });
+      await T.updateMany({ eventId: ev._id, order: { $gt: base } }, { $inc: { order: sectorTasks.fun.length - 1 } });
+      await T.insertMany(sectorTasks.fun.map(cleanTask).map((d, i) => ({ ...d, eventId: ev._id, order: base + i })));
+      console.log('Rogue AI: replaced the Echo game with the arcade cabinets');
     }
   }
 
