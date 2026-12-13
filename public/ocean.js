@@ -119,7 +119,8 @@
   /* until /api/sky answers (or if it can't), guess the longitude from the time zone */
   let here = { lat: 40.4, lon: -Math.max(new Date(year, 0, 1).getTimezoneOffset(), new Date(year, 6, 1).getTimezoneOffset()) / 4, tz: null };
   const inRange = (v, lim) => v !== null && Number.isFinite(+v) && Math.abs(+v) <= lim;
-  const explicit = inRange(param('lat'), 90) && inRange(param('lon'), 180);
+  let explicit = inRange(param('lat'), 90) && inRange(param('lon'), 180);
+  let skyDone; const skyReady = new Promise((r) => (skyDone = r)); /* settles once the first position/weather lookup has finished */
   if (explicit) here = { lat: +param('lat'), lon: +param('lon'), tz: param('tz') };
   const PREVIEW = { clear: { cloud: 0, code: 0 }, cloudy: { cloud: 100, code: 3 }, rain: { cloud: 90, code: 63 }, snow: { cloud: 90, code: 73 }, fog: { cloud: 100, code: 45 } };
   let fake = Object.hasOwn(PREVIEW, param('weather')) ? PREVIEW[param('weather')] : null;
@@ -298,8 +299,8 @@
       const size = cs * u, span = W + size * 20;
       cloud(wrap(cx * W + T * cs * 0.25 + size * 20, span) - size * 20, top + cy * seaY + 18, size);
     }
-    if (raining()) for (let i = 0; i < W / 9; i++) R(wrap(n(i + 400) * W - T * 60, W), wrap(n(i + 500) * sea + T * 620, Math.max(1, sea)), 2, 14, 'rgba(210,235,255,.55)');
-    if (snowing()) for (let i = 0; i < W / 9; i++) R(wrap(n(i + 400) * W + Math.sin(T + i) * 18, W), wrap(n(i + 500) * sea + T * (30 + n(i) * 30), Math.max(1, sea)), 4, 4, 'rgba(255,255,255,.85)');
+    if (raining()) for (let i = 0; i < W / 9; i++) R(wrap(n(i + 400) * W - T * 60, W), wrap(n(i + 500) * sea + T * 620, Math.max(1, sea)), 2, 14, `rgba(${mixC([70,105,145],[210,235,255],dark).map(Math.round)},${lerp(0.75, 0.55, dark).toFixed(2)})`);
+    if (snowing()) for (let i = 0; i < W / 9; i++) R(wrap(n(i + 400) * W + Math.sin(T + i) * 18, W), wrap(n(i + 500) * sea + T * (30 + n(i) * 30), Math.max(1, sea)), 4, 4, `rgba(${mixC([140,165,195],[255,255,255],dark).map(Math.round)},.9)`);
     if (foggy()) R(0, 0, W, sea + 8, 'rgba(205,215,224,.45)');
     const bs = Math.max(2.6, Math.min(8, W / 250));
     boat(W * 0.22, sea + 3 + Math.sin(T * 1.3) * 2, bs);
@@ -368,7 +369,7 @@
     /* the server turns ?place= / ?ip= into a position, and returns the weather and time zone for wherever we are */
     const ask = new URLSearchParams();
     if (explicit) { ask.set('lat', here.lat); ask.set('lon', here.lon); } else for (const k of ['place', 'ip']) if (param(k)) ask.set(k, param(k));
-    if (explicit && fake) return; /* nothing the server could add */
+    if (explicit && fake) return skyDone(); /* nothing the server could add */
     try {
       const d = await (await fetch('/api/sky' + (String(ask) ? '?' + ask : ''), { headers: { Accept: 'application/json' } })).json();
       const moved = !explicit && Number.isFinite(d.lat) && Number.isFinite(d.lon);
@@ -378,6 +379,7 @@
       if (!fake && d.weather && Number.isFinite(d.weather.cloud)) { weather = d.weather; live = true; }
       draw(last);
     } catch (e) { /* static hosting or offline: time zone guess, no weather */ }
+    skyDone();
   }
   setInterval(() => { if (!document.hidden) loadSky(); }, 15 * 60 * 1000);
   addEventListener('sea:events', (e) => { events = Array.isArray(e.detail) ? e.detail : []; renderBuoys(); });
@@ -432,11 +434,14 @@
     get paused() { return clock.paused; },
     set: (ms) => clock.set(ms), setSpeed: (v) => clock.setSpeed(v), play: () => clock.play(), pause: () => clock.pause(),
     loop: (from, span) => { clock.loop = from == null ? null : { from, span }; },
-    setLocation: (lat, lon, tz = null) => { here = { lat, lon, tz }; applyZone(); },
+    ready: skyReady,
+    get weather() { return { ...weather, live }; },
+    /* a new position: the weather is looked up again for it */
+    setLocation: (lat, lon, tz = null) => { here = { lat, lon, tz }; explicit = true; if (!fake) { weather = null; live = false; } applyZone(); return loadSky(); },
     setWeather: (name) => { fake = Object.hasOwn(PREVIEW, name) ? PREVIEW[name] : null; weather = fake; },
     astronomy: (ms, loc = here) => astronomy(ms, loc),
     zoneOffset,
-    info: () => ({ time: clock.now(), astro, when, sunAlt, dark, location: { ...here } }),
+    info: () => ({ time: clock.now(), astro, when, sunAlt, dark, location: { ...here }, weather: weather && { ...weather, live } }),
   };
   addEventListener('resize', size); size(); loadSky();
   /* the hero is rendered by React after this file runs, so redraw once it shows up */
@@ -509,19 +514,18 @@
   fact.className = 'fact'; fact.setAttribute('aria-hidden', 'true');
   fact.innerHTML = '<b></b><span></span>';
   document.body.append(fact);
-  /* facts pop up at random spots on the left edge, at random times, then fade away */
-  let lastFact = -1;
-  const later = () => setTimeout(popFact, 4000 + Math.random() * 7000);
-  function popFact() {
-    if (document.hidden || document.body.classList.contains('at-surface')) return later();
-    let i; do { i = Math.floor(Math.random() * FACTS.length); } while (i === lastFact && FACTS.length > 1);
-    lastFact = i;
+  /* each fact belongs to a depth (the first number in FACTS). When you dive into its zone the submarine "says" it in a small bubble;
+     it fades after a few seconds, or as soon as you leave the zone, and comes back if you return. */
+  const ZONE = 0.1;
+  let shown = -1, hideTimer = 0;
+  function factFor(k) { for (let i = FACTS.length - 1; i >= 0; i--) if (k >= FACTS[i][0] && k < FACTS[i][0] + ZONE) return i; return -1; }
+  function setFact(i) {
+    clearTimeout(hideTimer); shown = i;
+    if (i < 0) return fact.classList.remove('on');
     fact.querySelector('b').textContent = FACTS[i][1]; fact.querySelector('span').textContent = FACTS[i][2];
-    fact.style.top = (14 + Math.random() * 56).toFixed(1) + 'vh';
     fact.classList.add('on');
-    setTimeout(() => { fact.classList.remove('on'); later(); }, 5500);
+    hideTimer = setTimeout(() => fact.classList.remove('on'), 7000);
   }
-  setTimeout(popFact, 2500);
 
   let lastY = scrollY, tilt = 0, vel = 0;
   (function loop() {
@@ -530,6 +534,10 @@
     tilt += ((still ? 0 : Math.max(-1, Math.min(1, vel / 18))) - tilt) * 0.12;
     const top = 84 + k * Math.max(0, innerHeight - 84 - 130);
     sub.style.transform = `translateY(${top.toFixed(1)}px) rotate(${(-tilt * 38).toFixed(1)}deg)`;
+    /* the bubble rides beside the submarine, and only exists below the surface */
+    const f = document.body.classList.contains('at-surface') ? -1 : factFor(k);
+    if (f !== shown) setFact(f);
+    fact.style.transform = `translateY(${(top - 8).toFixed(1)}px)`;
     sub.style.setProperty('--lamp', Math.min(1, Math.max(0, (k - 0.12) / 0.2)).toFixed(2));
     requestAnimationFrame(loop);
   })();
