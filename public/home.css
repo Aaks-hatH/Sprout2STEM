@@ -133,6 +133,7 @@ body .g-hero{justify-content:flex-start;min-height:max(100svh,720px);padding:max
 body .g-rays,body .g-glow,body .g-clover{display:none}
 body .g-fx{top:66%}
 body .g-where{color:#0a3550;text-shadow:0 2px 0 rgba(255,255,255,.7)}
+body:is([data-sky="sunset"],[data-sky="night"]) .g-where{color:#ffe3a3;text-shadow:0 2px 0 rgba(4,9,32,.8)}
 body .g-hero h1{font-size:clamp(42px,min(10.4vw,15svh),132px);color:#f4fbff;text-shadow:-5px 3px #ff5d8f,5px -3px #35cfee,0 7px 0 rgba(10,36,58,.35)}
 body .g-hero h1 span{color:#f4fbff}
 body .g-lead{margin:auto 0 22px;padding-top:0}
@@ -140,8 +141,24 @@ body .g-hero h1{margin-bottom:clamp(110px,19svh,200px)}
 body .g-hero>.g-lead,body .g-hero>.g-acts,body .g-hero>.g-dive{transform:none} /* stay put so they never drift above the waterline */
 body .g-dive{margin-top:22px}
 /* light sky behind the nav at the top of the page */
-body.at-surface .cp-nav__link,body.at-surface .cp-brand__title,body.at-surface .cp-brand__sub{color:#0a2a42;text-shadow:0 1px 0 rgba(255,255,255,.7)}
-body.at-surface .cp-nav__link.is-active{color:#0a2a42;box-shadow:inset 0 -3px 0 #ff5d8f}
-body.at-surface .cp-brand__mark{filter:drop-shadow(2px 0 0 #0a2a42) drop-shadow(-2px 0 0 #0a2a42) drop-shadow(0 2px 0 #0a2a42)}
+body.at-surface:is([data-sky="day"],[data-sky="dawn"]) .cp-nav__link,body.at-surface:is([data-sky="day"],[data-sky="dawn"]) .cp-brand__title,body.at-surface:is([data-sky="day"],[data-sky="dawn"]) .cp-brand__sub{color:#0a2a42;text-shadow:0 1px 0 rgba(255,255,255,.7)}
+body.at-surface:is([data-sky="day"],[data-sky="dawn"]) .cp-nav__link.is-active{color:#0a2a42;box-shadow:inset 0 -3px 0 #ff5d8f}
+body.at-surface:is([data-sky="day"],[data-sky="dawn"]) .cp-brand__mark{filter:drop-shadow(2px 0 0 #0a2a42) drop-shadow(-2px 0 0 #0a2a42) drop-shadow(0 2px 0 #0a2a42)}
 body .sub,body .depth{transition:opacity .3s}
 body.at-surface .sub,body.at-surface .depth{opacity:0}
+
+/* ===== event buoys ===== */
+body .buoys{position:absolute;left:0;right:0;height:0;z-index:3}
+body .buoys[hidden],body .buoy-card[hidden]{display:none}
+body .buoy{position:absolute;bottom:-10px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px;background:none;border:0;cursor:pointer;animation:buoy-bob 2.8s ease-in-out infinite alternate}
+body .buoy__tag{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 8px;font:600 .85rem var(--px);color:#f4fbff;background:var(--card);border:2px solid var(--edge)}
+body .buoy__float{width:28px;height:40px;filter:drop-shadow(0 0 1px #020814) drop-shadow(0 0 8px rgba(255,209,102,.6));
+  background:linear-gradient(#ffd166,#ffd166) 50% 0/8px 8px no-repeat,linear-gradient(#0b2436,#0b2436) 50% 8px/4px 8px no-repeat,
+  linear-gradient(#ff6f91,#ff6f91) 50% 16px/16px 8px no-repeat,linear-gradient(#f4fbff,#f4fbff) 50% 24px/22px 6px no-repeat,linear-gradient(#ff6f91,#ff6f91) 50% 30px/28px 10px no-repeat}
+body .buoy:hover .buoy__tag,body .buoy[aria-expanded="true"] .buoy__tag{background:#ffd166;color:#020814}
+body .buoy-card{position:absolute;z-index:60;width:min(260px,calc(100vw - 16px));display:flex;flex-direction:column;gap:4px;padding:14px 16px;text-align:left;background:var(--card);border:3px solid var(--edge);box-shadow:5px 5px 0 var(--edge);color:var(--paper)}
+body .buoy-card b{font:600 1.2rem var(--px);color:#ffd166}
+body .buoy-card span{font-size:.95rem}
+body .buoy-card .cp-btn{margin-top:8px;align-self:flex-start}
+@keyframes buoy-bob{from{translate:0 -3px;rotate:-4deg}to{translate:0 3px;rotate:4deg}}
+@media (prefers-reduced-motion:reduce){body .buoy{animation:none}}
