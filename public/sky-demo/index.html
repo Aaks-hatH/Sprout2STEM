@@ -64,7 +64,9 @@
     <button data-spd="180" title="3 minutes per day">Slow</button>
     <button data-spd="90" title="90 seconds per day">Normal</button>
     <button data-spd="30" title="30 seconds per day">Fast</button>
+    <button data-spd="12" title="Earth spinning: 12 seconds per day, the stars wheel overhead">Spin</button>
     <button id="live" title="Real time at this place, no looping">Live</button>
+    <button id="stars" aria-pressed="false" title="Draw the constellations (they show once it is dark)">Constellations</button>
     <button id="cycle" aria-pressed="false" title="Step through a whole lunar month, one day at a time">Moon cycle</button>
     <button id="mode" title="Switch between the next real sunset and the next full-moon night">Next sunset</button>
     <label>Place
@@ -114,13 +116,14 @@
       for (let t = win.from + 6e4; t <= win.from + DAY; t += 6e4) { const v = f(t); if (dir > 0 ? p < 0 && v >= 0 : p > 0 && v <= 0) { events.push({ name, t, ...when }); return; } p = v; }
     };
     cross('Sunset', (t) => A(t).sun.alt, -1, { c: '#ffb36b' });
+    cross('Stars out', (t) => A(t).sun.alt + 18, -1, { c: '#9fb8ff' });
     cross('Dusk', (t) => A(t).sun.alt + 6, -1, { c: '#b88ad8' });
     cross('Moonrise', (t) => A(t).moon.alt, 1, { c: '#cfd9ff' });
     cross('Moonset', (t) => A(t).moon.alt, -1, { c: '#cfd9ff' });
     cross('Dawn', (t) => A(t).sun.alt + 6, 1, { c: '#e9a6c0' });
     cross('Sunrise', (t) => A(t).sun.alt, 1, { c: '#ffd166' });
     events.sort((a, b) => a.t - b.t);
-    $('jump').replaceChildren(...events.map((e) => { const b = document.createElement('button'); b.textContent = e.name + ' ' + hm(e.t); b.onclick = () => { if (live) setLoop(perDay); C.set(e.t - 4 * 6e4); }; return b; }));
+    $('jump').replaceChildren(...events.map((e) => { const b = document.createElement('button'); b.textContent = e.name + ' ' + hm(e.t); b.onclick = () => { if (live) setLoop(perDay); C.set(e.t + (e.name === 'Stars out' ? 6e4 : -4 * 6e4)); if (e.name === 'Stars out') { C.constellations(true); mark(); } }; return b; }));
     draw();
   }
 
@@ -176,13 +179,14 @@
   }
 
   function setLoop(secsPerDay) { stopCycle(); perDay = secsPerDay; live = false; C.loop(win.from, DAY); C.setSpeed(DAY / 1000 / secsPerDay); mark(); }
-  function mark() { document.querySelectorAll('[data-spd]').forEach((b) => b.setAttribute('aria-pressed', String(!live && +b.dataset.spd === perDay))); $('live').setAttribute('aria-pressed', String(live)); $('cycle').setAttribute('aria-pressed', String(cycle)); if (cycle) document.querySelectorAll('[data-spd]').forEach((b) => b.setAttribute('aria-pressed', 'false')); $('play').textContent = C.paused ? 'Play' : 'Pause'; $('play').setAttribute('aria-pressed', String(!C.paused)); }
+  function mark() { document.querySelectorAll('[data-spd]').forEach((b) => b.setAttribute('aria-pressed', String(!live && +b.dataset.spd === perDay))); $('live').setAttribute('aria-pressed', String(live)); $('cycle').setAttribute('aria-pressed', String(cycle)); $('stars').setAttribute('aria-pressed', String(C.constellationsOn)); if (cycle) document.querySelectorAll('[data-spd]').forEach((b) => b.setAttribute('aria-pressed', 'false')); $('play').textContent = C.paused ? 'Play' : 'Pause'; $('play').setAttribute('aria-pressed', String(!C.paused)); }
   function setLive(on) { stopCycle(); live = on; if (on) { C.loop(null); C.set(Date.now()); C.setSpeed(1); C.play(); } mark(); }
   function relocate(l) { loc = l; C.setLocation(l.lat, l.lon, l.tz); plan(); C.set(win.from); setLoop(perDay); }
 
-  document.querySelectorAll('[data-spd]').forEach((b) => (b.onclick = () => { if (live) { plan(); C.set(win.from); } setLoop(+b.dataset.spd); C.play(); mark(); }));
+  document.querySelectorAll('[data-spd]').forEach((b) => (b.onclick = () => { if (live) { plan(); C.set(win.from); } setLoop(+b.dataset.spd); C.play(); if (+b.dataset.spd <= 12) C.constellations(true); mark(); }));
   $('play').onclick = () => { C.paused ? C.play() : C.pause(); mark(); };
   $('live').onclick = () => setLive(true);
+  $('stars').onclick = () => { C.constellations(!C.constellationsOn); mark(); };
   $('cycle').onclick = () => { if (cycle) { plan(); C.set(win.from); setLoop(perDay); C.play(); } else startCycle(); mark(); };
   $('place').onchange = () => { const p = PLACES[$('place').value]; if (p[1] === null) return; if (p[1] === 'me') return location.assign(location.pathname); $('lat').value = p[1]; $('lon').value = p[2]; relocate({ lat: p[1], lon: p[2], tz: p[3] }); };
   $('mode').onclick = () => { mode = mode === 'sunset' ? 'full' : 'sunset'; $('mode').textContent = mode === 'sunset' ? 'Next sunset' : 'Next full moon'; plan(); C.set(win.from); setLoop(perDay); };
