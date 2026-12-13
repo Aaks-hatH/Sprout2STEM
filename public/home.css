@@ -127,3 +127,21 @@ body .fact.on{opacity:1;transform:none}
 body .fact b{display:block;font:600 1.15rem var(--px);color:var(--sun);margin-bottom:4px}
 body .fact span{display:block;font-size:.95rem;line-height:1.45;color:var(--paper)}
 @media (prefers-reduced-motion:reduce){body .fact{transition:none}body .sub__prop,body .sub i{animation:none}}
+
+/* ===== surface hero: title in the sky, everything else under the water ===== */
+body .g-hero{justify-content:flex-start;min-height:max(100svh,720px);padding:max(100px,14svh) 18px 24px}
+body .g-rays,body .g-glow,body .g-clover{display:none}
+body .g-fx{top:66%}
+body .g-where{color:#0a3550;text-shadow:0 2px 0 rgba(255,255,255,.7)}
+body .g-hero h1{font-size:clamp(42px,min(10.4vw,15svh),132px);color:#f4fbff;text-shadow:-5px 3px #ff5d8f,5px -3px #35cfee,0 7px 0 rgba(10,36,58,.35)}
+body .g-hero h1 span{color:#f4fbff}
+body .g-lead{margin:auto 0 22px;padding-top:0}
+body .g-hero h1{margin-bottom:clamp(110px,19svh,200px)}
+body .g-hero>.g-lead,body .g-hero>.g-acts,body .g-hero>.g-dive{transform:none} /* stay put so they never drift above the waterline */
+body .g-dive{margin-top:22px}
+/* light sky behind the nav at the top of the page */
+body.at-surface .cp-nav__link,body.at-surface .cp-brand__title,body.at-surface .cp-brand__sub{color:#0a2a42;text-shadow:0 1px 0 rgba(255,255,255,.7)}
+body.at-surface .cp-nav__link.is-active{color:#0a2a42;box-shadow:inset 0 -3px 0 #ff5d8f}
+body.at-surface .cp-brand__mark{filter:drop-shadow(2px 0 0 #0a2a42) drop-shadow(-2px 0 0 #0a2a42) drop-shadow(0 2px 0 #0a2a42)}
+body .sub,body .depth{transition:opacity .3s}
+body.at-surface .sub,body.at-surface .depth{opacity:0}
