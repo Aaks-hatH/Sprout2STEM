@@ -38,8 +38,8 @@
   @media (max-width: 560px) { .clock { font-size: 30px; } .hud { padding: 12px; } }
 </style>
 <script>
-  /* defaults for this page; anything in the URL wins, e.g. ?lat=35.68&lon=139.69 or ?weather=cloudy */
-  window.SKY_DEFAULTS = { lat: 40.4, lon: -74.4, tz: 'America/New_York', weather: 'clear' };
+  /* everything here is real data. To look elsewhere: ?place=Tokyo, ?lat=35.68&lon=139.69, ?ip=...; ?weather=rain only if you want to fake it */
+  window.SKY_DEFAULTS = {}; /* nothing preset: position and weather come from your IP (/api/sky), the sun and moon from the real date */
 </script>
 </head>
 <body>
@@ -60,13 +60,15 @@
     <button data-spd="90" title="90 seconds per day">Normal</button>
     <button data-spd="30" title="30 seconds per day">Fast</button>
     <button id="live" title="Real time at this place, no looping">Live</button>
+    <button id="mode" title="Switch between the next real sunset and the next full-moon night">Next sunset</button>
     <label>Place
       <select id="place"></select>
     </label>
     <label>Lat <input id="lat" type="number" step="0.01" min="-90" max="90" /></label>
     <label>Lon <input id="lon" type="number" step="0.01" min="-180" max="180" /></label>
   </div>
-  <p class="hint">Loops from just before sunset on the nearest full-moon night. On the real page try <code>?place=Tokyo</code> <code>?lat=&amp;lon=</code> <code>?ip=</code> <code>?time=18:30</code> <code>?speed=600</code></p>
+  <p class="hint" id="wx">&nbsp;</p>
+  <p class="hint">Real sun, moon and weather. The loop starts 90 minutes before the next sunset (or the next full-moon night) and replays that 24 hours. Try <code>?place=Tokyo</code> <code>?lat=&amp;lon=</code> <code>?ip=</code> <code>?time=18:30</code> <code>?speed=600</code></p>
 </section>
 
 <script src="/ocean.js"></script>
@@ -74,32 +76,29 @@
 (() => {
   const $ = (id) => document.getElementById(id), C = window.SkyClock, DAY = 864e5;
   const PLACES = [
-    ['South Brunswick, NJ', 40.4, -74.4, 'America/New_York'], ['Tokyo', 35.68, 139.69, 'Asia/Tokyo'], ['Sydney', -33.87, 151.21, 'Australia/Sydney'],
+    ['My location', 'me', 'me', null], ['South Brunswick, NJ', 40.4, -74.4, 'America/New_York'], ['Tokyo', 35.68, 139.69, 'Asia/Tokyo'], ['Sydney', -33.87, 151.21, 'Australia/Sydney'],
     ['Quito (equator)', -0.18, -78.47, 'America/Guayaquil'], ['Reykjavik', 64.15, -21.94, 'Atlantic/Reykjavik'], ['Cape Town', -33.92, 18.42, 'Africa/Johannesburg'], ['Custom', null, null, null]];
   const q = new URLSearchParams(location.search);
-  let loc, win, events = [], perDay = 90, live = false;
+  let loc, win, events = [], perDay = 90, live = false, mode = 'sunset';
 
   PLACES.forEach((p, i) => $('place').add(new Option(p[0], i)));
-  const start = C.location;
-  const found = PLACES.findIndex((p) => p[1] === start.lat && p[2] === start.lon);
-  loc = { lat: start.lat, lon: start.lon, tz: start.tz };
-  $('place').value = found >= 0 ? found : PLACES.length - 1;
-
   const fmt = (ms, opt) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: loc.tz || 'UTC', ...opt }).format(ms + (loc.tz ? 0 : Math.round(loc.lon / 15 * 36e5))); } catch (e) { return ''; } };
   const hm = (ms) => fmt(ms, { hour: 'numeric', minute: '2-digit' });
 
-  /* next full moon (the hour with the moon most lit within two weeks), then the sunset closest to it */
+  /* real moon: either the next sunset from now, or the sunset nearest the next full moon (hour of greatest illumination) */
   function plan() {
     const now = Date.now(), A = (t) => C.astronomy(t, loc);
-    let best = now, lit = -1;
-    for (let t = now - 2 * DAY; t < now + 16 * DAY; t += 36e5) { const l = A(t).moon.lit; if (l > lit + 1e-9) { lit = l; best = t; } }
-    let sunset = best - 12 * 36e5, prev = A(sunset).sun.alt, bestD = Infinity, pick = best;
-    for (let t = best - 14 * 36e5; t < best + 14 * 36e5; t += 6e4) {
-      const a = A(t).sun.alt;
-      if (prev > 0 && a <= 0 && Math.abs(t - best) < bestD) { bestD = Math.abs(t - best); pick = t; }
-      prev = a;
+    const sunsets = (from, to) => { const out = []; let prev = A(from).sun.alt; for (let t = from + 6e4; t < to; t += 6e4) { const a = A(t).sun.alt; if (prev > 0 && a <= 0) out.push(t); prev = a; } return out; };
+    let pick;
+    if (mode === 'full') {
+      let best = now, lit = -1;
+      for (let t = now; t < now + 31 * DAY; t += 36e5) { const l = A(t).moon.lit; if (l > lit + 1e-9) { lit = l; best = t; } }
+      const c = sunsets(best - 14 * 36e5, best + 14 * 36e5).sort((a, b) => Math.abs(a - best) - Math.abs(b - best));
+      pick = c.length ? c[0] : best - 6 * 36e5;
+    } else {
+      const c = sunsets(now - 90 * 6e4, now + 40 * 36e5); /* includes a sunset that is within 90 min of passing */
+      pick = c.length ? c[0] : now + 6 * 36e5; /* polar: no sunset */
     }
-    if (bestD === Infinity) pick = best - 6 * 36e5; /* polar: no sunset that night, still show a day */
     win = { from: pick - 90 * 6e4, span: DAY };
     events = [];
     const cross = (name, f, dir, when) => { /* first time in the window f() crosses 0 going `dir` */
@@ -136,12 +135,14 @@
     if (s > -12) return [morning ? 'Early dawn' : 'Twilight', 'the gradient fades'];
     return m > 0 ? ['Moonlit night', 'moon above the horizon'] : ['Darkness', 'no moon up'];
   }
+  const wxName = (c) => c === 0 ? 'clear' : c <= 3 ? 'partly cloudy' : c === 45 || c === 48 ? 'fog' : c >= 51 && c <= 67 || c >= 80 && c <= 82 ? 'rain' : c >= 71 && c <= 77 || c === 85 || c === 86 ? 'snow' : c >= 95 ? 'thunderstorm' : 'cloudy';
   function tick() {
     const i = C.info(), t = i.time;
     $('clock').textContent = hm(t);
     $('date').textContent = fmt(t, { weekday: 'long', month: 'long', day: 'numeric' }) + (loc.tz ? '' : ' (mean solar time)');
     const [a, b] = label(i); $('phase').textContent = a;
     $('alts').textContent = `${b} · sun ${i.astro.sun.alt.toFixed(0)}° · moon ${i.astro.moon.alt.toFixed(0)}° (${Math.round(i.astro.moon.lit * 100)}% lit)`;
+    const w = i.weather; $('wx').textContent = w && w.code != null ? (w.live ? 'Live weather: ' : 'Preview weather: ') + wxName(w.code) + ', ' + w.cloud + '% cloud' + (i.location.name ? ' · ' + i.location.name : '') : 'No live weather (server not reachable): showing a clear sky';
     const h = $('head'); if (h && !live) { const x = ((((t - win.from) % DAY) + DAY) % DAY) / DAY * 600; h.setAttribute('x1', x); h.setAttribute('x2', x); }
     if (h && live) { h.setAttribute('x1', -10); h.setAttribute('x2', -10); }
     requestAnimationFrame(tick);
@@ -155,7 +156,8 @@
   document.querySelectorAll('[data-spd]').forEach((b) => (b.onclick = () => { if (live) { plan(); C.set(win.from); } setLoop(+b.dataset.spd); C.play(); mark(); }));
   $('play').onclick = () => { C.paused ? C.play() : C.pause(); mark(); };
   $('live').onclick = () => setLive(true);
-  $('place').onchange = () => { const p = PLACES[$('place').value]; if (p[1] === null) return; $('lat').value = p[1]; $('lon').value = p[2]; relocate({ lat: p[1], lon: p[2], tz: p[3] }); };
+  $('place').onchange = () => { const p = PLACES[$('place').value]; if (p[1] === null) return; if (p[1] === 'me') return location.assign(location.pathname); $('lat').value = p[1]; $('lon').value = p[2]; relocate({ lat: p[1], lon: p[2], tz: p[3] }); };
+  $('mode').onclick = () => { mode = mode === 'sunset' ? 'full' : 'sunset'; $('mode').textContent = mode === 'sunset' ? 'Next sunset' : 'Next full moon'; plan(); C.set(win.from); setLoop(perDay); };
   const custom = () => { const la = +$('lat').value, lo = +$('lon').value; if (Math.abs(la) <= 90 && Math.abs(lo) <= 180 && $('lat').value !== '' && $('lon').value !== '') { $('place').value = PLACES.length - 1; relocate({ lat: la, lon: lo, tz: null }); } };
   $('lat').onchange = $('lon').onchange = custom;
   const scrub = (e) => { const r = $('chart').getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); if (live) setLive(false), setLoop(perDay); C.set(win.from + f * DAY); };
@@ -165,8 +167,12 @@
   $('chart').addEventListener('pointerup', () => (drag = false));
   $('chart').addEventListener('keydown', (e) => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { C.set(C.time + d * 15 * 6e4); e.preventDefault(); } });
 
-  $('lat').value = loc.lat; $('lon').value = loc.lon;
-  plan(); C.set(win.from); setLoop(+q.get('dayseconds') || perDay); tick();
+  C.ready.then(() => { /* real position (and time zone, weather) are in, either from the URL or looked up from your IP */
+    const here = C.location; loc = { lat: here.lat, lon: here.lon, tz: here.tz };
+    $('lat').value = loc.lat; $('lon').value = loc.lon;
+    $('place').value = q.has('lat') || q.has('place') || q.has('ip') ? PLACES.length - 1 : 0;
+    plan(); C.set(win.from); setLoop(+q.get('dayseconds') || perDay); tick();
+  });
 })();
 </script>
 </body>
