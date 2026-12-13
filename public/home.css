@@ -162,3 +162,8 @@ body .buoy-card span{font-size:.95rem}
 body .buoy-card .cp-btn{margin-top:8px;align-self:flex-start}
 @keyframes buoy-bob{from{translate:0 -3px;rotate:-4deg}to{translate:0 3px;rotate:4deg}}
 @media (prefers-reduced-motion:reduce){body .buoy{animation:none}}
+
+/* weather credit, tucked under the waterline */
+body .sky-credit-box{position:absolute;right:10px;z-index:3}
+body .sky-credit-box[hidden]{display:none}
+body .sky-credit{display:block;margin-top:8px;font-size:.7rem;color:#d5e8f2;text-decoration:underline;text-shadow:0 1px 0 var(--edge)}
