@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Look around the sky | Sprout2STEM</title>
+<meta name="robots" content="noindex" />
+<meta name="theme-color" content="#040920" />
+<style>
+  :root { --ink: #f4fbff; --dim: #a9c3d4; --panel: rgba(6, 14, 30, .78); --line: rgba(255, 255, 255, .18); --gold: #ffd166; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #040920; color: var(--ink); font: 14px/1.4 "Atkinson Hyperlegible", system-ui, sans-serif; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+  #cam { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; z-index: 0; }
+  #sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; touch-action: none; display: block; }
+  .panel { position: fixed; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .top { left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); padding: 8px 12px; display: flex; justify-content: space-between; gap: 10px; align-items: center; max-width: 560px; margin: 0 auto; }
+  .top b { font: 700 20px/1 "DM Mono", ui-monospace, monospace; }
+  .top small { display: block; color: var(--dim); font-size: 12px; margin-top: 3px; }
+  .top .r { text-align: right; }
+  .back { color: var(--dim); text-decoration: none; font-size: 12px; }
+  .dock { left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); padding: 10px 12px; display: grid; gap: 8px; max-width: 560px; margin: 0 auto; max-height: 68vh; overflow: auto; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { font: inherit; color: var(--ink); background: rgba(255, 255, 255, .09); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; cursor: pointer; }
+  button:hover { background: rgba(255, 255, 255, .17); }
+  button[aria-pressed="true"] { background: rgba(255, 209, 102, .22); border-color: var(--gold); }
+  button.go { background: #1d6fb0; border-color: #5fb4f0; font-weight: 600; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .hint { color: var(--dim); font-size: 12px; margin: 0; }
+  .facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px 12px; font-size: 12px; color: var(--dim); }
+  .facts b { color: var(--ink); font-weight: 600; }
+  #more[hidden], #start[hidden] { display: none; }
+  .start { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(380px, calc(100vw - 28px)); padding: 18px; text-align: center; display: grid; gap: 10px; }
+  .start h1 { margin: 0; font: 600 22px "Pixelify Sans", system-ui, sans-serif; color: var(--gold); }
+  .start p { margin: 0; color: var(--dim); }
+  .start button { padding: 11px 14px; font-size: 15px; }
+  .sea, .depth, .sub, .fact, .buoys, .buoy-card, .sky-credit-box, .sky-i, .sky-info { display: none !important; } /* ocean.js extras this page doesn't use */
+  #msg { color: #ffb4a8; font-size: 12px; min-height: 1em; }
+  @media (max-height: 520px) { .facts { display: none; } }
+</style>
+<script>
+  window.SKY_NO_DRAW = true; /* ocean.js supplies only the sun, moon and star positions here */
+  window.SKY_DEFAULTS = {};
+</script>
+</head>
+<body>
+<div id="root"><div class="g-hero"><p class="g-lead"></p></div></div>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="sky" aria-label="The sky around you: the sun, the moon and the constellations, moving as you turn your phone" role="img"></canvas>
+
+<header class="panel top">
+  <div><b id="clock">--:--</b><small id="where">Finding where you are...</small></div>
+  <div class="r"><b id="dir">---</b><small id="tilt">&nbsp;</small></div>
+</header>
+
+<section class="panel start" id="start" aria-label="Start">
+  <h1>Look around the sky</h1>
+  <p>Hold your phone up and turn around. The real sun, moon and constellations for <b>where you are, right now</b> move as you move.</p>
+  <button class="go" id="go">Start with my location and compass</button>
+  <button id="nosensor">Just let me drag the view</button>
+  <div id="msg" role="status"></div>
+</section>
+
+<section class="panel dock" aria-label="Controls">
+  <div class="row">
+    <button id="bConst" aria-pressed="true">Constellations</button>
+    <button id="bLabels" aria-pressed="true">Names</button>
+    <button id="bCam" aria-pressed="false">Camera</button>
+    <button id="bLoc">My location</button>
+    <button id="bMore" aria-expanded="false" aria-controls="more">More</button>
+  </div>
+  <div id="more" hidden>
+    <div class="facts" id="facts"></div>
+    <div class="row" style="margin-top:8px">
+      <label for="shift" class="hint" style="width:100%">Time: <b id="shiftLabel" style="color:var(--ink)">now</b> (slide to see the sky earlier or later)</label>
+      <input id="shift" type="range" min="-720" max="720" step="5" value="0" />
+      <button id="bNow">Now</button>
+      <button id="bSpin" aria-pressed="false">Watch the sky turn</button>
+      <button id="bNorth">Re-aim compass here</button>
+    </div>
+    <p class="hint" id="note"></p>
+  </div>
+</section>
+
+<script src="/ocean.js"></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id), C = window.SkyClock, rad = Math.PI / 180, DAY = 864e5;
+  const cv = $('sky'), x = cv.getContext('2d');
+  let W = 0, H = 0, dpr = 1, f = 600;
+  const FOV = 62; /* vertical field of view in degrees, close to a phone's back camera held upright */
+  function size() { dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; x.setTransform(dpr, 0, 0, dpr, 0, 0); f = (Math.max(W, H) / 2) / Math.tan(FOV * rad / 2); }
+  addEventListener('resize', size); size();
+
+  /* ---------- tiny vector helpers (East, North, Up) ---------- */
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  /* ocean.js az: 0 = south, positive = west  ->  compass bearing (0 = north, clockwise) -> unit vector */
+  const vec = (alt, az) => { const b = (az + 180) * rad, al = alt * rad; return [Math.sin(b) * Math.cos(al), Math.cos(b) * Math.cos(al), Math.sin(al)]; };
+
+  /* ---------- where the phone points ---------- */
+  let fwd = [0, 1, 0], up = [0, 0, 1];            /* smoothed camera basis in the world */
+  let tFwd = fwd, tUp = up;                        /* latest sensor reading */
+  let sensor = false, gotEvent = false, iosOffset = null;
+  let yaw = 180, pitch = 25;                       /* used when dragging instead of using sensors */
+  function basisFromAngles(yawDeg, pitchDeg) {
+    const y = yawDeg * rad, p = pitchDeg * rad;
+    const fw = [Math.sin(y) * Math.cos(p), Math.cos(y) * Math.cos(p), Math.sin(p)];
+    const rt = norm(cross(fw, [0, 0, 1])), u = cross(rt, fw);
+    return [fw, u];
+  }
+  function fromEuler(alpha, beta, gamma) {
+    /* W3C device orientation: R = Rz(alpha) Rx(beta) Ry(gamma). The back camera looks along the device's -Z, the top of the screen is +Y. */
+    const a = alpha * rad, b = beta * rad, g = gamma * rad, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
+    const R = (v) => { /* Ry(g) then Rx(b) then Rz(a) */
+      let [X, Y, Z] = v;
+      let x1 = X * cg + Z * sg, z1 = -X * sg + Z * cg, y1 = Y;
+      let y2 = y1 * cb - z1 * sb, z2 = y1 * sb + z1 * cb, x2 = x1;
+      return [x2 * ca - y2 * sa, x2 * sa + y2 * ca, z2];
+    };
+    let F = R([0, 0, -1]), U = R([0, 1, 0]), Rt = R([1, 0, 0]);
+    const sa2 = (screen.orientation && screen.orientation.angle) || window.orientation || 0; /* turned to landscape? spin the basis around the view axis */
+    if (sa2) { const t = -sa2 * rad, c = Math.cos(t), s = Math.sin(t), U2 = norm([U[0] * c - Rt[0] * s, U[1] * c - Rt[1] * s, U[2] * c - Rt[2] * s]); U = U2; }
+    return [F, U];
+  }
+  let lastAlpha = 0;
+  function onOrient(e, absolute) {
+    if (e.beta == null || e.gamma == null) return;
+    let alpha = e.alpha || 0;
+    if (typeof e.webkitCompassHeading === 'number') { /* iPhone: alpha is relative to wherever the phone started; the compass gives true north */
+      const want = (360 - e.webkitCompassHeading) % 360;
+      const off = ((want - alpha + 540) % 360) - 180;
+      iosOffset = iosOffset == null ? off : iosOffset + (((off - iosOffset + 540) % 360) - 180) * 0.08;
+      alpha += iosOffset;
+    }
+    gotEvent = true; lastAlpha = alpha;
+    [tFwd, tUp] = fromEuler(alpha, e.beta, e.gamma);
+  }
+  function startSensors() {
+    return new Promise(async (resolve) => {
+      try {
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+          const r = await DeviceOrientationEvent.requestPermission();
+          if (r !== 'granted') return resolve('denied');
+        }
+      } catch (err) { return resolve('denied'); }
+      if (!('ondeviceorientationabsolute' in window) && !('DeviceOrientationEvent' in window)) return resolve('none');
+      if ('ondeviceorientationabsolute' in window) addEventListener('deviceorientationabsolute', (e) => onOrient(e, true), true);
+      addEventListener('deviceorientation', (e) => { if ('ondeviceorientationabsolute' in window && !(typeof e.webkitCompassHeading === 'number')) return; onOrient(e, false); }, true);
+      setTimeout(() => resolve(gotEvent ? 'ok' : 'none'), 1200);
+    });
+  }
+
+  /* drag to look: the fallback on a laptop, or a nudge to line the sky up with the real one */
+  let drag = null;
+  cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, yaw, pitch }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const k = FOV / H; if (sensor) { nudge += -(e.clientX - drag.x) * k * 0.5; drag.x = e.clientX; return; }
+    yaw = drag.yaw - (e.clientX - drag.x) * k; pitch = Math.max(-89, Math.min(89, drag.pitch + (e.clientY - drag.y) * k));
+    [tFwd, tUp] = basisFromAngles(yaw, pitch);
+  });
+  cv.addEventListener('pointerup', () => (drag = null));
+  let nudge = 0; /* degrees of manual heading correction while sensors are on */
+  cv.addEventListener('wheel', (e) => { if (!sensor) { yaw += e.deltaX * 0.05; pitch = Math.max(-89, Math.min(89, pitch - e.deltaY * 0.05)); [tFwd, tUp] = basisFromAngles(yaw, pitch); } }, { passive: true });
+  [tFwd, tUp] = basisFromAngles(yaw, pitch);
+
+  function smoothBasis() {
+    const k = sensor ? 0.35 : 1;
+    fwd = norm(fwd.map((v, i) => v + (tFwd[i] - v) * k)); up = norm(up.map((v, i) => v + (tUp[i] - v) * k));
+    up = norm(up.map((v, i) => v - dot(up, fwd) * fwd[i]));
+    let rt = cross(fwd, up), F = fwd, U = up;
+    if (nudge) { /* rotate the whole basis around world-up by the manual correction */
+      const c = Math.cos(nudge * rad), s = -Math.sin(nudge * rad), rz = (v) => [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
+      F = rz(F); U = rz(U); rt = rz(rt);
+    }
+    return { F, U, R: cross(F, U) };
+  }
+
+  /* ---------- the sky for this place and time ---------- */
+  let loc = null, shiftMin = 0, spinning = false, spinBase = 0, spinStart = 0;
+  const shown = () => (spinning ? spinBase + (Date.now() - spinStart) * 2400 : Date.now() + shiftMin * 6e4);
+  let showConst = true, showNames = true, cache = { t: 0, sun: null, moon: null, cons: null };
+  function sky(t) {
+    if (!loc) return null;
+    if (Math.abs(t - cache.t) < (spinning ? 0 : 1500) && cache.cons && cache.t) return cache;
+    const a = C.astronomy(t, loc);
+    cache = { t, a, sun: vec(a.sun.alt, a.sun.az), moon: vec(a.moon.alt, a.moon.az), cons: C.constellationData(t, loc).map((c) => ({ name: c.name, lines: c.lines, pts: c.stars.map((s) => ({ v: vec(s.alt, s.az), alt: s.alt, mag: s.mag })) })) };
+    return cache;
+  }
+  /* world vector -> screen; z > 0 is in front of the camera */
+  function proj(v, B) { const cx = dot(v, B.R), cy = dot(v, B.U), cz = dot(v, B.F); return { x: W / 2 + f * cx / (cz || 1e-9), y: H / 2 - f * cy / (cz || 1e-9), z: cz, cx, cy }; }
+
+  const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+  const sm = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  function skyColors(sunAlt, morning) {
+    const day = [[70, 140, 225], [150, 205, 250]], dusk = morning ? [[70, 70, 150], [255, 165, 120]] : [[60, 55, 135], [255, 140, 90]], night = [[3, 7, 26], [14, 26, 68]];
+    const a = sm(-2, 10, sunAlt), b = sm(-14, -2, sunAlt);
+    const top = mix(mix(night[0], dusk[0], b), day[0], a), bot = mix(mix(night[1], dusk[1], b), day[1], a);
+    return [top, bot];
+  }
+
+  function drawHorizon(B, cam, sunAlt, night) {
+    /* the horizon is a straight line on a flat camera view: world-up . ray = 0 */
+    const a = B.R[2], b = B.U[2], c = B.F[2];
+    const nx = a, ny = -b, nl = Math.hypot(nx, ny);
+    x.save();
+    if (nl < 1e-6) { if (c < 0 && !cam) { x.fillStyle = 'rgb(8,14,18)'; x.fillRect(0, 0, W, H); } x.restore(); return; }
+    const ux = nx / nl, uy = ny / nl, tx = -uy, ty = ux, off = -c * f / nl, px = W / 2 + ux * off, py = H / 2 + uy * off, L = 4000;
+    if (!cam) { /* ground side is where a*dx - b*dy + c*f < 0, i.e. against the normal */
+      x.beginPath(); x.moveTo(px + tx * L, py + ty * L); x.lineTo(px - tx * L, py - ty * L); x.lineTo(px - tx * L - ux * L, py - ty * L - uy * L); x.lineTo(px + tx * L - ux * L, py + ty * L - uy * L); x.closePath();
+      const g = x.createLinearGradient(px, py, px - ux * 260, py - uy * 260);
+      const lit = 1 - night; g.addColorStop(0, `rgb(${Math.round(30 + 40 * lit)},${Math.round(44 + 50 * lit)},${Math.round(40 + 30 * lit)})`); g.addColorStop(1, `rgb(${Math.round(8 + 14 * lit)},${Math.round(14 + 20 * lit)},${Math.round(14 + 12 * lit)})`);
+      x.fillStyle = g; x.fill();
+    }
+    x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineWidth = 2; x.beginPath(); x.moveTo(px + tx * L, py + ty * L); x.lineTo(px - tx * L, py - ty * L); x.stroke();
+    x.restore();
+    /* N E S W and in-between marks sitting on the horizon */
+    x.save(); x.textAlign = 'center'; x.textBaseline = 'middle';
+    const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    for (let i = 0; i < 8; i++) {
+      const v = [Math.sin(i * 45 * rad), Math.cos(i * 45 * rad), 0], p = proj(v, B);
+      if (p.z <= 0.05 || p.x < -40 || p.x > W + 40 || p.y < -40 || p.y > H + 40) continue;
+      const major = i % 2 === 0; x.font = `${major ? 700 : 500} ${major ? 18 : 13}px system-ui, sans-serif`;
+      x.fillStyle = 'rgba(0,0,0,.45)'; x.fillText(names[i], p.x + 1, p.y - 17); x.fillStyle = i === 0 ? '#ff8a7a' : '#fff'; x.fillText(names[i], p.x, p.y - 18);
+      x.fillRect(p.x - 1, p.y - 9, 2, 9);
+    }
+    x.restore();
+  }
+
+  function drawStars(S, B, dim, day) {
+    x.save(); x.lineCap = 'round'; x.textAlign = 'left'; x.textBaseline = 'middle';
+    const edge = (day ? 'rgba(10,25,60,.35)' : 'rgba(0,0,0,.35)');
+    for (const c of S.cons) {
+      const pts = c.pts.map((s) => { const p = proj(s.v, B); return { ...p, mag: s.mag, alt: s.alt, up: s.alt > 0 }; });
+      let any = false, sx = 0, sy = 0, n = 0;
+      for (const [i, j] of c.lines) {
+        const p = pts[i], q = pts[j]; if (p.z <= 0.05 || q.z <= 0.05) continue;
+        if (!(p.up || q.up)) continue; /* skip lines wholly below the ground */
+        x.strokeStyle = edge; x.lineWidth = 4; x.beginPath(); x.moveTo(p.x, p.y); x.lineTo(q.x, q.y); x.stroke();
+        x.strokeStyle = `rgba(190,220,255,${(0.8 * dim).toFixed(3)})`; x.lineWidth = 1.6; x.beginPath(); x.moveTo(p.x, p.y); x.lineTo(q.x, q.y); x.stroke(); any = true;
+      }
+      for (const p of pts) {
+        if (p.z <= 0.05 || !p.up) continue;
+        const r = p.mag < 0.5 ? 5.5 : p.mag < 1.6 ? 4.5 : p.mag < 2.6 ? 3.5 : 2.4;
+        x.fillStyle = `rgba(255,255,255,${dim.toFixed(3)})`; x.shadowColor = 'rgba(160,200,255,.9)'; x.shadowBlur = day ? 0 : 8; x.beginPath(); x.arc(p.x, p.y, r, 0, 7); x.fill(); x.shadowBlur = 0;
+        if (p.x > -20 && p.x < W + 20 && p.y > -20 && p.y < H + 20) { sx += p.x; sy += p.y; n++; }
+      }
+      if (any && n && showNames) {
+        x.font = '600 13px system-ui, sans-serif'; const tx = Math.max(8, Math.min(W - 8 - x.measureText(c.name).width, sx / n)), ty = Math.max(130, Math.min(H - 140, sy / n + 16));
+        x.fillStyle = 'rgba(0,0,0,.5)'; x.fillText(c.name, tx + 1, ty + 1); x.fillStyle = day ? '#0b2350' : '#cfe4ff'; x.fillText(c.name, tx, ty);
+      }
+    }
+    x.restore();
+  }
+
+  function sunDraw(p, a, sunAlt) {
+    const t = sm(2, 14, sunAlt), c = mix([255, 140, 80], [255, 226, 140], t), r = 22;
+    const g = x.createRadialGradient(p.x, p.y, 2, p.x, p.y, r * 4); g.addColorStop(0, `rgba(${c},.75)`); g.addColorStop(1, `rgba(${c},0)`);
+    x.fillStyle = g; x.fillRect(p.x - r * 4, p.y - r * 4, r * 8, r * 8);
+    x.fillStyle = `rgb(${c})`; x.beginPath(); x.arc(p.x, p.y, r, 0, 7); x.fill();
+  }
+  function moonDraw(p, S, B, a, dark) {
+    const r = 22, m = S.moon, s = S.sun;
+    /* which way is the sun from the moon, on screen? the bright edge faces it */
+    const tan = norm(s.map((v, i) => v - dot(s, m) * m[i])), near = norm(m.map((v, i) => v + 0.02 * tan[i])), q = proj(near, B);
+    const ang = Math.atan2(q.y - p.y, q.x - p.x), lit = a.moon.lit;
+    x.save(); x.translate(p.x, p.y); x.rotate(ang);
+    const g = x.createRadialGradient(0, 0, r * 0.6, 0, 0, r * 3.2); g.addColorStop(0, `rgba(210,225,255,${0.35 * lit * dark})`); g.addColorStop(1, 'rgba(210,225,255,0)'); x.fillStyle = g; x.fillRect(-r * 3.2, -r * 3.2, r * 6.4, r * 6.4);
+    x.fillStyle = `rgba(120,140,185,${0.35 + 0.25 * dark})`; x.beginPath(); x.arc(0, 0, r, 0, 7); x.fill();
+    const k = 1 - 2 * lit; x.fillStyle = '#f3efd2'; x.beginPath(); /* lit half-disc toward the sun, then the curved edge where light meets dark */
+    for (let i = 0; i <= 20; i++) { const th = -Math.PI / 2 + Math.PI * i / 20, px = Math.cos(th) * r, py = Math.sin(th) * r; i ? x.lineTo(px, py) : x.moveTo(px, py); }
+    for (let i = 20; i >= 0; i--) { const v = -1 + i / 10; x.lineTo(k * Math.sqrt(Math.max(0, 1 - v * v)) * r, v * r); }
+    x.closePath(); x.fill();
+    x.restore();
+  }
+  /* arrow at the screen edge pointing the way to something that is off-screen */
+  function pointer(p, label, color, row = 0) {
+    const on = p.z > 0.05 && p.x > 20 && p.x < W - 20 && p.y > 20 && p.y < H - 20;
+    if (on) return;
+    let dx = p.cx, dy = -p.cy; if (Math.hypot(dx, dy) < 1e-6) dy = -1;
+    const l = Math.hypot(dx, dy); dx /= l; dy /= l;
+    const mx = W / 2 - 34, my = H / 2 - 120, s = Math.min(Math.abs(dx) > 1e-6 ? mx / Math.abs(dx) : 1e9, Math.abs(dy) > 1e-6 ? my / Math.abs(dy) : 1e9);
+    const ex = W / 2 + dx * s, ey = H / 2 + dy * s;
+    x.save(); x.translate(ex, ey); x.rotate(Math.atan2(dy, dx));
+    x.fillStyle = color; x.strokeStyle = 'rgba(0,0,0,.5)'; x.lineWidth = 2; x.beginPath(); x.moveTo(16, 0); x.lineTo(-8, -11); x.lineTo(-3, 0); x.lineTo(-8, 11); x.closePath(); x.stroke(); x.fill(); x.restore();
+    x.save(); x.font = '600 12px system-ui, sans-serif'; x.textAlign = 'center'; x.fillStyle = 'rgba(0,0,0,.5)'; const hw = x.measureText(label).width / 2 + 8, lx = Math.max(hw, Math.min(W - hw, ex - dx * 34)), ly = ey - dy * 34 - row * 16; x.fillText(label, lx + 1, ly + 1); x.fillStyle = '#fff'; x.fillText(label, lx, ly); x.restore();
+  }
+
+  let weather = null;
+  function frame() {
+    requestAnimationFrame(frame);
+    const t = shown(), B = smoothBasis(), S = sky(t), cam = $('cam').style.display === 'block';
+    x.clearRect(0, 0, W, H);
+    if (!S) return;
+    const a = S.a, sunAlt = a.sun.alt, morning = a.sun.az < 0, night = sm(0, -14, sunAlt) * 1;
+    if (!cam) { const [top, bot] = skyColors(sunAlt, morning); const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, `rgb(${top})`); g.addColorStop(1, `rgb(${bot})`); x.fillStyle = g; x.fillRect(0, 0, W, H); }
+    drawHorizon(B, cam, sunAlt, night);
+    const cloud = weather && Number.isFinite(weather.cloud) ? weather.cloud / 100 : 0;
+    if (showConst) drawStars(S, B, cam ? 1 : 1 - 0.35 * cloud, sunAlt > 2);
+    const ps = proj(S.sun, B), pm = proj(S.moon, B);
+    if (ps.z > 0.05) { if (a.sun.alt > -3) sunDraw(ps, a, sunAlt); else { x.fillStyle = 'rgba(255,200,140,.55)'; x.beginPath(); x.arc(ps.x, ps.y, 7, 0, 7); x.fill(); } }
+    if (pm.z > 0.05) moonDraw(pm, S, B, a, night);
+    const sunLab = `Sun ${a.sun.alt >= 0 ? Math.round(a.sun.alt) + '° up' : Math.round(-a.sun.alt) + '° below horizon'}`, moonLab = `Moon ${a.moon.alt >= 0 ? Math.round(a.moon.alt) + '° up' : Math.round(-a.moon.alt) + '° below'} · ${Math.round(a.moon.lit * 100)}% lit`;
+    if (ps.z > 0.05 && ps.x > 0 && ps.x < W && ps.y > 0 && ps.y < H) label(ps.x, ps.y + 36, sunLab); else pointer(ps, sunLab, '#ffcf6b', 0);
+    if (pm.z > 0.05 && pm.x > 0 && pm.x < W && pm.y > 0 && pm.y < H) label(pm.x, pm.y + 36, moonLab); else pointer(pm, moonLab, '#dfe8ff', 1);
+    hud(t, B, a);
+    reticle();
+  }
+  function label(px, py, txt) { x.save(); x.font = '600 12px system-ui, sans-serif'; x.textAlign = 'center'; x.fillStyle = 'rgba(0,0,0,.55)'; x.fillText(txt, px + 1, py + 1); x.fillStyle = '#fff'; x.fillText(txt, px, py); x.restore(); }
+  function reticle() { x.save(); x.strokeStyle = 'rgba(255,255,255,.35)'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(W / 2 - 10, H / 2); x.lineTo(W / 2 + 10, H / 2); x.moveTo(W / 2, H / 2 - 10); x.lineTo(W / 2, H / 2 + 10); x.stroke(); x.restore(); }
+
+  /* ---------- text readouts ---------- */
+  const fmt = (ms, opt) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: loc.tz || undefined, ...opt }).format(ms); } catch (e) { return ''; } };
+  const hm = (ms) => fmt(ms, { hour: 'numeric', minute: '2-digit' });
+  const pts16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  let lastHud = 0;
+  function hud(t, B, a) {
+    const now = performance.now(); if (now - lastHud < 120) return; lastHud = now;
+    const hdg = (Math.atan2(B.F[0], B.F[1]) / rad + 360) % 360, pit = Math.asin(Math.max(-1, Math.min(1, B.F[2]))) / rad;
+    $('dir').textContent = `${pts16[Math.round(hdg / 22.5) % 16]} ${Math.round(hdg)}°`;
+    $('tilt').textContent = `${pit >= 0 ? 'looking ' + Math.round(pit) + '° up' : 'looking ' + Math.round(-pit) + '° down'}`;
+    $('clock').textContent = hm(t) + (spinning || shiftMin ? ' *' : '');
+  }
+
+  /* sunrise, sunset, moonrise, moonset: the next one of each after the time on screen */
+  function times(t) {
+    const out = {}, A = (u) => C.astronomy(u, loc); let p = A(t);
+    for (let u = t + 6e4 * 3; u < t + DAY; u += 6e4 * 3) {
+      const c = A(u);
+      if (!out.sunrise && p.sun.alt < 0 && c.sun.alt >= 0) out.sunrise = u; if (!out.sunset && p.sun.alt > 0 && c.sun.alt <= 0) out.sunset = u;
+      if (!out.moonrise && p.moon.alt < 0 && c.moon.alt >= 0) out.moonrise = u; if (!out.moonset && p.moon.alt > 0 && c.moon.alt <= 0) out.moonset = u;
+      p = c;
+    }
+    return out;
+  }
+  const phaseName = (m) => { const l = m.lit; if (l < 0.03) return 'New moon'; if (l > 0.97) return 'Full moon'; if (Math.abs(l - 0.5) < 0.06) return m.waxing ? 'First quarter' : 'Last quarter'; return (m.waxing ? 'Waxing ' : 'Waning ') + (l < 0.5 ? 'crescent' : 'gibbous'); };
+  const wxName = (c) => c === 0 ? 'clear' : c <= 3 ? 'partly cloudy' : c === 45 || c === 48 ? 'fog' : c >= 51 && c <= 67 || c >= 80 && c <= 82 ? 'rain' : c >= 71 && c <= 77 || c === 85 || c === 86 ? 'snow' : c >= 95 ? 'thunderstorm' : 'cloudy';
+  let lastFacts = 0;
+  function facts() {
+    if (!loc) return; const t = shown(), S = sky(t), a = S.a, tm = times(t);
+    const above = S.cons.filter((c) => c.pts.some((p) => p.alt > 5)).map((c) => c.name);
+    const dash = (v) => (v ? hm(v) : 'not today');
+    const state = a.sun.alt > 6 ? 'Daytime' : a.sun.alt > -6 ? (a.sun.az < 0 ? 'Dawn' : 'Dusk') : a.sun.alt > -12 ? 'Twilight' : 'Night';
+    $('facts').innerHTML = [
+      ['Place', `${Math.abs(loc.lat).toFixed(2)}°${loc.lat >= 0 ? 'N' : 'S'}, ${Math.abs(loc.lon).toFixed(2)}°${loc.lon >= 0 ? 'E' : 'W'}`],
+      ['Now', state + (loc.tz ? ' · ' + loc.tz.replace('_', ' ') : '')],
+      ['Sunrise', dash(tm.sunrise)], ['Sunset', dash(tm.sunset)],
+      ['Moonrise', dash(tm.moonrise)], ['Moonset', dash(tm.moonset)],
+      ['Moon', `${phaseName(a.moon)}, ${Math.round(a.moon.lit * 100)}% lit`],
+      ['Weather', weather && weather.code != null ? `${wxName(weather.code)}, ${weather.cloud}% cloud` : 'unknown'],
+      ['Overhead now', above.length ? above.join(', ') : 'no named constellation up'],
+      ['Sky', loc.lat >= 0 ? 'Northern hemisphere: sun moves left to right when facing south' : 'Southern hemisphere: sun moves right to left when facing north'],
+    ].map(([k, v]) => `<div><b>${k}</b> ${v}</div>`).join('');
+    $('note').textContent = (weather && weather.cloud > 60 ? 'It is cloudy where you are, so the real stars may be hidden even though they are drawn here. ' : '') + 'The compass in phones can be off by a few degrees; drag sideways to line the sun or moon up with the real one.';
+  }
+  setInterval(() => { if (!$('more').hidden) facts(); }, 2000);
+
+  /* ---------- location ---------- */
+  const deviceTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; } };
+  function setPlace(lat, lon, how) {
+    loc = { lat, lon, tz: deviceTz() }; cache.cons = null;
+    C.setLocation(lat, lon, loc.tz).then(() => { weather = C.weather && Number.isFinite(C.weather.cloud) ? C.weather : null; facts(); });
+    $('where').textContent = `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? 'E' : 'W'} · ${how}`;
+    facts();
+  }
+  function fromIp() {
+    C.ready.then(() => { const h = C.location; if (!loc) setPlace(h.lat, h.lon, 'approximate, from your network'); });
+  }
+  function useGps(msgEl) {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) { if (msgEl) msgEl.textContent = 'This browser can’t share a location, so I’m using an approximate one.'; return resolve(false); }
+      navigator.geolocation.getCurrentPosition((p) => { setPlace(p.coords.latitude, p.coords.longitude, 'from your phone'); resolve(true); },
+        (err) => { if (msgEl) msgEl.textContent = err.code === 1 ? 'Location is blocked, so I’m using an approximate one from your network.' : 'Couldn’t get an exact location, so I’m using an approximate one.'; resolve(false); },
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+    });
+  }
+
+  /* ---------- buttons ---------- */
+  function begin(withSensors) {
+    $('start').hidden = true; sensor = withSensors;
+    if (sensor) { nudge = 0; }
+  }
+  $('go').onclick = async () => {
+    const msg = $('msg'); msg.textContent = '';
+    const gps = useGps(msg), sens = await startSensors();
+    await gps; if (!loc) fromIp();
+    if (sens === 'ok') { begin(true); }
+    else { msg.textContent = (msg.textContent ? msg.textContent + ' ' : '') + (sens === 'denied' ? 'Motion access was refused, so you can drag the view instead.' : 'No motion sensor found here, so you can drag the view instead (try it on your phone for the full effect).'); $('go').hidden = true; $('nosensor').textContent = 'Continue and drag the view'; fromIp(); }
+  };
+  $('nosensor').onclick = () => { fromIp(); begin(false); };
+  const tog = (id, get, set) => { $(id).onclick = () => { set(!get()); $(id).setAttribute('aria-pressed', String(get())); }; };
+  tog('bConst', () => showConst, (v) => (showConst = v)); tog('bLabels', () => showNames, (v) => (showNames = v));
+  let camStream = null;
+  $('bCam').onclick = async () => {
+    const v = $('cam');
+    if (camStream) { camStream.getTracks().forEach((tr) => tr.stop()); camStream = null; v.style.display = 'none'; v.srcObject = null; $('bCam').setAttribute('aria-pressed', 'false'); return; }
+    try { camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }); v.srcObject = camStream; await v.play(); v.style.display = 'block'; $('bCam').setAttribute('aria-pressed', 'true'); }
+    catch (e) { $('note').textContent = 'The camera isn’t available (permission refused, or not supported here).'; $('more').hidden = false; $('bMore').setAttribute('aria-expanded', 'true'); }
+  };
+  $('bLoc').onclick = async () => { const ok = await useGps($('note')); if (!ok) { $('more').hidden = false; $('bMore').setAttribute('aria-expanded', 'true'); } };
+  $('bMore').onclick = () => { const h = !$('more').hidden; $('more').hidden = h; $('bMore').setAttribute('aria-expanded', String(!h)); $('bMore').textContent = h ? 'More' : 'Less'; facts(); };
+  $('shift').oninput = () => { stopSpin(); shiftMin = +$('shift').value; const h = Math.abs(shiftMin) / 60; $('shiftLabel').textContent = shiftMin ? (h < 1 ? Math.abs(shiftMin) + ' min ' : h.toFixed(h % 1 ? 1 : 0) + ' h ') + (shiftMin < 0 ? 'earlier' : 'later') : 'now'; cache.cons = null; };
+  $('bNow').onclick = () => { stopSpin(); $('shift').value = 0; $('shift').oninput(); };
+  function stopSpin() { if (!spinning) return; spinning = false; $('bSpin').setAttribute('aria-pressed', 'false'); }
+  $('bSpin').onclick = () => { if (spinning) { stopSpin(); return; } spinBase = shown(); spinStart = Date.now(); spinning = true; $('bSpin').setAttribute('aria-pressed', 'true'); };
+  $('bNorth').onclick = () => { /* tell the sky which way you are facing: press while pointing at a known landmark, such as the sun */
+    const a = sky(shown()).a, want = (a.sun.az + 180 + 360) % 360, hdg = (Math.atan2(fwd[0], fwd[1]) / rad + 360) % 360;
+    if (a.sun.alt > 3) { nudge = ((want - hdg + 540) % 360) - 180; $('note').textContent = 'Lined up: the compass now treats the way you are facing as where the sun is. Aim at the sun first (carefully, don’t look straight at it) and press this.'; }
+    else { nudge = 0; $('note').textContent = 'Compass correction cleared. In daylight, aim at the sun and press this to line the sky up exactly.'; }
+  };
+  /* plain explanation in the "More" panel's note; set up once */
+  $('note').textContent = 'The compass in phones can be off by a few degrees; drag sideways to line the sun or moon up with the real one.';
+
+  C.ready.then(() => { fromIp(); });
+  frame();
+})();
+</script>
+</body>
+</html>
