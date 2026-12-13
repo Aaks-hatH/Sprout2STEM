@@ -70,25 +70,80 @@
   /* ---- the surface: sky, sun, clouds and a boat above the waterline. It scrolls away as you dive. ---- */
   const PUFF = [[0,4,5,2],[2,3,7,3],[4,1,5,5],[6,0,4,5],[9,2,4,4],[12,3,5,2],[15,4,5,1],[1,5,6,1],[8,5,5,1]];
   const SHADE = [[1,5,4,1],[5,4,2,1],[8,5,4,1],[13,4,3,1]];
-  /* ---- time of day, from the visitor's clock. Sunrise/sunset are approximated for about 40 degrees north.
-     Preview any sky with ?sky=dawn|day|sunset|night ---- */
+  /* ---- the real sky: sun and moon are calculated for the visitor's position and the current time; weather comes from /api/sky.
+     Preview with ?sky=dawn|day|sunset|night and ?weather=clear|cloudy|rain|snow|fog ---- */
   const SKIES = {
     dawn: { sky: ['#8fb3e0', '#f3c3c9', '#ffe6c4'], cloud: ['#fff1ee', '#ecc9d2'], water: [46, 112, 158] },
     day: { sky: ['#81cbe8', '#a8dcef', '#f1f9ff'], cloud: ['#eef8fc', '#cfe4ec'], water: [40, 128, 174] },
     sunset: { sky: ['#2c2a63', '#b25578', '#ffab66'], cloud: ['#e9909a', '#a95c86'], water: [52, 74, 124] },
     night: { sky: ['#040920', '#0d1a40', '#263d6b'], cloud: ['#2c3d66', '#1f2e52'], water: [18, 58, 98] },
   };
-  const forced = new URLSearchParams(location.search).get('sky');
-  function timeOfDay() {
-    if (Object.hasOwn(SKIES, forced)) return forced;
-    const now = new Date(), jan = new Date(now.getFullYear(), 0, 1);
-    const day = (now - jan) / 864e5, noon = now.getTimezoneOffset() < jan.getTimezoneOffset() ? 13 : 12;
-    const half = 6 + 1.45 * Math.cos((2 * Math.PI * (day - 172)) / 365), h = now.getHours() + now.getMinutes() / 60;
-    if (Math.abs(h - (noon - half)) < 0.75) return 'dawn';
-    if (Math.abs(h - (noon + half)) < 0.75) return 'sunset';
-    return h > noon - half && h < noon + half ? 'day' : 'night';
+  const query = new URLSearchParams(location.search), forced = query.get('sky');
+  const year = new Date().getFullYear();
+  /* until /api/sky answers (or if it can't), guess the longitude from the time zone */
+  let here = { lat: 40.4, lon: -Math.max(new Date(year, 0, 1).getTimezoneOffset(), new Date(year, 6, 1).getTimezoneOffset()) / 4 };
+  const PREVIEW = { clear: { cloud: 0, code: 0 }, cloudy: { cloud: 100, code: 3 }, rain: { cloud: 90, code: 63 }, snow: { cloud: 90, code: 73 }, fog: { cloud: 100, code: 45 } };
+  const fake = Object.hasOwn(PREVIEW, query.get('weather')) ? PREVIEW[query.get('weather')] : null;
+  let weather = fake, live = false;
+
+  /* standard low-precision astronomy formulas, as used by the SunCalc library */
+  const rad = Math.PI / 180, tilt = 23.4397 * rad;
+  const equatorial = (l, b) => ({ ra: Math.atan2(Math.sin(l) * Math.cos(tilt) - Math.tan(b) * Math.sin(tilt), Math.cos(l)), dec: Math.asin(Math.sin(b) * Math.cos(tilt) + Math.cos(b) * Math.sin(tilt) * Math.sin(l)) });
+  function horizontal(d, c) { /* az: 0 = south, positive = west */
+    const H = rad * (280.16 + 360.9856235 * d) + here.lon * rad - c.ra, phi = here.lat * rad;
+    return { az: Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(c.dec) * Math.cos(phi)) / rad, alt: Math.asin(Math.sin(phi) * Math.sin(c.dec) + Math.cos(phi) * Math.cos(c.dec) * Math.cos(H)) / rad };
   }
-  let when = timeOfDay();
+  function astronomy(time) {
+    const d = time / 864e5 - 10957.5;
+    const M = rad * (357.5291 + 0.98560028 * d), L = M + rad * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 102.9372) + Math.PI;
+    const sun = equatorial(L, 0);
+    const mM = rad * (134.963 + 13.064993 * d), F = rad * (93.272 + 13.22935 * d);
+    const moon = equatorial(rad * (218.316 + 13.176396 * d) + rad * 6.289 * Math.sin(mM), rad * 5.128 * Math.sin(F));
+    const far = 149598000, near = 385001 - 20905 * Math.cos(mM);
+    const sep = Math.acos(Math.sin(sun.dec) * Math.sin(moon.dec) + Math.cos(sun.dec) * Math.cos(moon.dec) * Math.cos(sun.ra - moon.ra));
+    const inc = Math.atan2(far * Math.sin(sep), near - far * Math.cos(sep));
+    const side = Math.atan2(Math.cos(sun.dec) * Math.sin(sun.ra - moon.ra), Math.sin(sun.dec) * Math.cos(moon.dec) - Math.cos(sun.dec) * Math.sin(moon.dec) * Math.cos(sun.ra - moon.ra));
+    return { sun: horizontal(d, sun), moon: { ...horizontal(d, moon), lit: (1 + Math.cos(inc)) / 2, waxing: side < 0 } };
+  }
+  let astro = null, astroAt = 0, when = 'day';
+  function update() {
+    if (!astro || Date.now() - astroAt > 30000) { astro = astronomy(Date.now()); astroAt = Date.now(); }
+    const { alt, az } = astro.sun;
+    when = Object.hasOwn(SKIES, forced) ? forced : alt > 6 ? 'day' : alt < -6 ? 'night' : az < 0 ? 'dawn' : 'sunset';
+  }
+  const code = () => (weather ? weather.code : 0);
+  const raining = () => (code() >= 51 && code() <= 67) || (code() >= 80 && code() <= 82) || code() >= 95;
+  const snowing = () => (code() >= 71 && code() <= 77) || code() === 85 || code() === 86;
+  const foggy = () => code() === 45 || code() === 48;
+  const cover = () => (weather ? weather.cloud / 100 : 0.4);
+
+  /* the screen looks toward the equator: east on the left, west on the right (mirrored south of the equator) */
+  function place(body, sea, top, size) {
+    let az = body.az;
+    if (here.lat < 0) az = -Math.sign(az) * (180 - Math.abs(az));
+    const x0 = Math.max(0.03, Math.min(0.93, 0.5 + az / 250)) * W - size / 2;
+    const room = Math.max(120, sea - top - 80);
+    return [x0, sea - Math.min(1, body.alt / 75) * room - size / 2];
+  }
+  function drawSun(sx, sy, s) {
+    const low = astro.sun.alt < 10, c = low ? '255,150,90' : '255,223,133';
+    const halo = x.createRadialGradient(sx + s / 2, sy + s / 2, s / 3, sx + s / 2, sy + s / 2, s * 2);
+    halo.addColorStop(0, `rgba(${c},.6)`); halo.addColorStop(1, `rgba(${c},0)`);
+    R(sx - s * 1.5, sy - s * 1.5, s * 4, s * 4, halo);
+    R(sx, sy, s, s, low ? '#ff9a5c' : '#ffdf85'); R(sx - s * 0.07, sy + s * 0.12, s * 1.14, s * 0.76, low ? '#ffb473' : '#ffeaa7');
+  }
+  function drawMoon(mx, my, size) { /* real phase, drawn as blocks */
+    const N = 10, c = size / N, { lit, waxing } = astro.moon;
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const u = ((i + 0.5) / N) * 2 - 1, v = ((j + 0.5) / N) * 2 - 1;
+      if (u * u + v * v > 1.04) continue;
+      const side = (waxing ? u : -u) * (here.lat < 0 ? -1 : 1);
+      const bright = side >= (1 - 2 * lit) * Math.sqrt(Math.max(0, 1 - v * v));
+      if (bright) R(mx + i * c, my + j * c, c + 0.6, c + 0.6, when === 'night' ? '#f4f1d0' : 'rgba(255,255,255,.85)');
+      else if (when === 'night') R(mx + i * c, my + j * c, c + 0.6, c + 0.6, 'rgba(160,180,220,.14)');
+    }
+  }
+  const CLOUDS = [[0.08, 0.02, 20], [0.56, 0.01, 12], [0.38, 0.34, 15], [-0.07, 0.4, 11], [0.86, 0.45, 14], [0.22, 0.15, 13], [0.72, 0.2, 18], [0.47, 0.5, 10], [0.94, 0.05, 16], [0.14, 0.52, 12], [0.64, 0.42, 17], [0.31, 0.04, 22], [0.78, 0.55, 11], [0.02, 0.24, 19]];
 
   function cloud(a, b, s) {
     for (const [i, j, w, h] of PUFF) R(Math.round(a + i * s), Math.round(b + j * s), w * s, h * s, SKIES[when].cloud[0]);
@@ -111,24 +166,28 @@
     g.addColorStop(0, hi); g.addColorStop(0.6, mid); g.addColorStop(1, low);
     R(0, 0, W, sea + 8, g);
     const top = sea - seaY, u = Math.max(0.5, Math.min(1.15, W / 1300)); /* top = where the page's first pixel is now */
-    if (when === 'night') {
-      for (let i = 0; i < 110; i++) R(n(i + 200) * W, top + n(i + 320) * seaY * 0.85, i % 9 ? 2 : 4, i % 9 ? 2 : 4, `rgba(232,241,255,${0.35 + 0.55 * Math.abs(Math.sin(T * 0.8 + i))})`);
-      const m = 14 * u, mx = W * (W < 600 ? 0.08 : 0.83), my = W < 600 ? sea - 135 : top + 84; /* crescent moon; low on phones so it clears the text */
-      [[2, 4], [1, 3], [0, 3], [0, 2], [0, 3], [1, 4], [2, 5]].forEach(([from, len], row) => R(mx + from * m, my + row * m, len * m, m + 1, '#f4f1d0'));
+    const clear = 1 - cover() * 0.85, preview = Object.hasOwn(SKIES, forced);
+    if (when === 'night') for (let i = 0; i < 110; i++) R(n(i + 200) * W, top + n(i + 320) * seaY * 0.85, i % 9 ? 2 : 4, i % 9 ? 2 : 4, `rgba(232,241,255,${(0.35 + 0.55 * Math.abs(Math.sin(T * 0.8 + i))) * clear})`);
+    x.save(); x.globalAlpha = Math.max(0.15, 1 - Math.max(0, cover() - 0.5) * 1.6); /* heavy cloud hides sun and moon */
+    const ss = 100 * u, ms = 70 * u;
+    if (preview) {
+      if (when === 'night') drawMoon(W * (W < 600 ? 0.06 : 0.83), W < 600 ? sea - 135 : top + 84, ms);
+      else drawSun(W * (when === 'dawn' ? 0.06 : 0.82), when === 'day' ? (W < 600 ? sea - 135 : top + 62) : sea - ss * 0.75, ss);
     } else {
-      const low_ = when !== 'day', s = 110 * u;
-      const sx = W * (when === 'dawn' ? 0.06 : W < 600 ? 0.08 : 0.82), sy = low_ ? sea - s * 0.75 : W < 600 ? sea - 135 : top + 62;
-      const c = when === 'sunset' ? '255,150,90' : '255,223,133';
-      const halo = x.createRadialGradient(sx + s / 2, sy + s / 2, s / 3, sx + s / 2, sy + s / 2, s * 2);
-      halo.addColorStop(0, `rgba(${c},.6)`); halo.addColorStop(1, `rgba(${c},0)`);
-      R(sx - s * 1.5, sy - s * 1.5, s * 4, s * 4, halo);
-      const body = when === 'sunset' ? ['#ff9a5c', '#ffb473'] : ['#ffdf85', '#ffeaa7'];
-      R(sx, sy, s, s, body[0]); R(sx - 8 * u, sy + 14 * u, s + 16 * u, s - 28 * u, body[1]);
+      if (astro.moon.alt > 0) drawMoon(...place(astro.moon, sea, top, ms), ms);
+      if (astro.sun.alt > -1) drawSun(...place(astro.sun, sea, top, ss), ss);
     }
-    for (const [cx, cy, cs] of [[0.08, 0.02, 20], [0.56, 0.01, 12], [0.38, 0.34, 15], [-0.07, 0.4, 11], [0.86, 0.45, 14]]) {
+    x.restore();
+    const grey = Math.max(0, cover() - 0.55) * 1.5 + (raining() ? 0.2 : 0);
+    if (grey > 0) R(0, 0, W, sea + 8, `rgba(${when === 'night' ? '30,36,52' : '150,166,180'},${Math.min(0.62, grey)})`);
+    const count = Math.round(1 + cover() * (CLOUDS.length - 1));
+    for (const [cx, cy, cs] of CLOUDS.slice(0, W < 600 ? Math.ceil(count * 0.7) : count)) {
       const size = cs * u, span = W + size * 20;
       cloud(wrap(cx * W + T * cs * 0.25 + size * 20, span) - size * 20, top + cy * seaY + 18, size);
     }
+    if (raining()) for (let i = 0; i < W / 9; i++) R(wrap(n(i + 400) * W - T * 60, W), wrap(n(i + 500) * sea + T * 620, Math.max(1, sea)), 2, 14, 'rgba(210,235,255,.55)');
+    if (snowing()) for (let i = 0; i < W / 9; i++) R(wrap(n(i + 400) * W + Math.sin(T + i) * 18, W), wrap(n(i + 500) * sea + T * (30 + n(i) * 30), Math.max(1, sea)), 4, 4, 'rgba(255,255,255,.85)');
+    if (foggy()) R(0, 0, W, sea + 8, 'rgba(205,215,224,.45)');
     const bs = Math.max(2.6, Math.min(8, W / 250));
     boat(W * 0.22, sea + 3 + Math.sin(T * 1.3) * 2, bs);
     for (let y = 0; y < sea; y += 4) R(0, y, W, 1, 'rgba(10,50,80,.045)');
@@ -183,9 +242,24 @@
   }
   function placeBuoys(level) {
     buoys.hidden = level === null;
+    creditBox.hidden = level === null || !live;
+    if (level !== null) creditBox.style.top = level + 'px';
     if (level === null) closeCard(); else buoys.style.top = level + 'px';
   }
   document.body.append(buoys, card);
+  /* Open-Meteo asks for a credit link wherever its data is shown */
+  const credit = el('a', 'sky-credit', 'Weather data by Open-Meteo.com');
+  credit.href = 'https://open-meteo.com/'; credit.target = '_blank'; credit.rel = 'noopener noreferrer';
+  const creditBox = el('div', 'sky-credit-box'); creditBox.append(credit); creditBox.hidden = true; document.body.append(creditBox);
+  async function loadSky() {
+    try {
+      const d = await (await fetch('/api/sky', { headers: { Accept: 'application/json' } })).json();
+      if (Number.isFinite(d.lat) && Number.isFinite(d.lon)) { here = { lat: d.lat, lon: d.lon }; astro = null; }
+      if (!fake && d.weather && Number.isFinite(d.weather.cloud)) { weather = d.weather; live = true; }
+      draw(last);
+    } catch (e) { /* static hosting or offline: time zone guess, no weather */ }
+  }
+  setInterval(() => { if (!document.hidden) loadSky(); }, 15 * 60 * 1000);
   addEventListener('sea:events', (e) => { events = Array.isArray(e.detail) ? e.detail : []; renderBuoys(); });
   addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCard(true); });
   addEventListener('pointerdown', (e) => { if (!card.contains(e.target) && !(openBtn && openBtn.contains(e.target))) closeCard(); });
@@ -197,7 +271,7 @@
     const k = Math.min(1, depth / Math.max(1, document.documentElement.scrollHeight - innerHeight)), T = still ? 0 : t / 1000;
     const level = seaLevel();
     seaY = level === null ? 0 : level;
-    when = timeOfDay();
+    update();
     document.body.dataset.sky = when;
     placeBuoys(level);
     const sea = level === null ? -60 : level - scrollY; /* follows the real scroll, so it stays glued to the text */
@@ -227,7 +301,7 @@
     meter.textContent = Math.max(0, Math.round((depth - seaY) / 2)) + ' m';
   }
   function size() { W = innerWidth; H = innerHeight; c.width = W / 2; c.height = H / 2; x.setTransform(0.5, 0, 0, 0.5, 0, 0); draw(last); }
-  addEventListener('resize', size); size();
+  addEventListener('resize', size); size(); loadSky();
   /* the hero is rendered by React after this file runs, so redraw once it shows up */
   const ready = new MutationObserver(() => { if (document.querySelector('.g-lead')) { ready.disconnect(); draw(last); } });
   ready.observe(document.getElementById('root'), { childList: true, subtree: true });
