@@ -50,3 +50,11 @@ body .cp-nav__links li:first-child{margin-left:auto}
 body .cp-nav__link{font-family:var(--px);padding:6px 9px}
 body .cp-nav__links li{flex:none;opacity:1;transform:none}
 @media (max-width:1000px){body .cp-nav__links{justify-content:flex-start}body .cp-brand>span:last-child{display:none}}
+
+/* nav: no full-width strip, square active tab, readable brand */
+body .cp-nav{background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;top:0;padding:10px 0 0}
+body .cp-nav::before,body .cp-nav::after{display:none}
+body .cp-nav__link,body .cp-nav__link:hover,body .cp-nav__link.is-active{border-radius:0;background:none;box-shadow:none}
+body .cp-nav__link::after{display:none}
+body .cp-nav__link.is-active{color:var(--sun);box-shadow:inset 0 -3px 0 var(--sun)}
+body .cp-brand__title{font-family:'Atkinson Hyperlegible',system-ui,sans-serif;font-weight:700}
