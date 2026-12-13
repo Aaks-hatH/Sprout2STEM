@@ -419,7 +419,7 @@
   const iBtn = el('button', 'sky-i', 'i'), info = el('div', 'sky-info');
   iBtn.type = 'button'; iBtn.hidden = true; iBtn.setAttribute('aria-label', 'What are these stars? Show constellations'); iBtn.setAttribute('aria-expanded', 'false'); iBtn.setAttribute('aria-controls', 'sky-info');
   info.id = 'sky-info'; info.hidden = true; info.setAttribute('role', 'region'); info.setAttribute('aria-label', 'About the night sky');
-  const xBtn = el('button', 'sky-x', '\u00d7'); xBtn.type = 'button'; xBtn.setAttribute('aria-label', 'Close and hide the constellations');
+  const xBtn = el('button', 'sky-x', '\u00d7'); xBtn.type = 'button'; xBtn.setAttribute('aria-label', 'Close this panel (the constellations stay up)');
   const infoNow = el('p'), infoWhy = el('p');
   const lapseBtn = el('button', 'sky-lapse', 'Watch the sky turn'); lapseBtn.type = 'button'; lapseBtn.setAttribute('aria-pressed', 'false');
   infoWhy.innerHTML = 'The lines join real stars into <b>constellations</b>, patterns people have drawn for thousands of years. The stars in each one are really very far apart. They rise and set because <b>Earth spins</b> (15\u00b0 every hour), and the whole sky also slides about 1\u00b0 a night as Earth orbits the Sun, which is why winter and summer skies look different.';
@@ -434,17 +434,27 @@
     lapseBtn.setAttribute('aria-pressed', String(!!lapse)); lapseBtn.textContent = lapse ? 'Back to real time' : 'Watch the sky turn';
   }
   lapseBtn.onclick = () => setLapse(!lapse);
-  function setConst(on) {
-    if (!on) setLapse(false);
-    constOn = on; infoOpen = on; if (!on) keepConst = false; info.hidden = !on; iBtn.setAttribute('aria-expanded', String(on));
-    if (!on) constNames = [];
+  /* the lines and the "i" panel are separate: closing the panel leaves the constellations up, and they stay until
+     "Hide constellations" is pressed (the choice is remembered on this device) */
+  const KEY = 'sky-constellations';
+  function setPanel(open) {
+    infoOpen = open; info.hidden = !open; iBtn.setAttribute('aria-expanded', String(open));
+    if (!open) setLapse(false);
   }
-  iBtn.onclick = () => setConst(!constOn);
-  xBtn.onclick = () => { setConst(false); iBtn.focus(); };
+  function setConst(on) {
+    constOn = on; if (!on) { keepConst = false; constNames = []; setPanel(false); }
+    try { on ? localStorage.setItem(KEY, '1') : localStorage.removeItem(KEY); } catch (e) { /* storage blocked: lines just last for this visit */ }
+  }
+  const hideBtn = el('button', 'sky-lapse', 'Hide constellations'); hideBtn.type = 'button';
+  hideBtn.onclick = () => { setConst(false); iBtn.focus(); };
+  lapseBtn.after(hideBtn);
+  iBtn.onclick = () => { if (infoOpen) setPanel(false); else { setConst(true); setPanel(true); } };
+  xBtn.onclick = () => { setPanel(false); iBtn.focus(); };
+  try { if (localStorage.getItem(KEY)) constOn = true; } catch (e) { /* ignore */ }
   let shownNames = '', infoOpen = false;
   function skyUI(show, sea) {
     iBtn.hidden = !show;
-    if (!show) { if (constOn && !keepConst) setConst(false); info.hidden = true; return; }
+    if (!show) { if (infoOpen) setPanel(false); return; }
     info.hidden = !infoOpen;
     iBtn.style.top = Math.max(64, sea - 52) + 'px';
     info.style.bottom = Math.max(8, innerHeight - (sea - 60)) + 'px'; info.style.maxHeight = Math.max(140, sea - 76) + 'px';
@@ -475,12 +485,13 @@
   }
   setInterval(() => { if (!document.hidden) loadSky(); }, 15 * 60 * 1000);
   addEventListener('sea:events', (e) => { events = Array.isArray(e.detail) ? e.detail : []; renderBuoys(); });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeCard(true); if (constOn) { setConst(false); iBtn.focus(); } } });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeCard(true); if (infoOpen) { setPanel(false); iBtn.focus(); } } });
   addEventListener('pointerdown', (e) => { if (!card.contains(e.target) && !(openBtn && openBtn.contains(e.target))) closeCard(); });
   let wasNarrow = innerWidth < 700;
   addEventListener('resize', () => { closeCard(); if (wasNarrow !== innerWidth < 700) { wasNarrow = !wasNarrow; renderBuoys(); } });
 
   function draw(t) {
+    if (window.SKY_NO_DRAW) { c.style.display = 'none'; return; } /* the look-around page only wants the sky maths, not the painted sea */
     depth += (scrollY - depth) * (still ? 1 : 0.1);
     const k = Math.min(1, depth / Math.max(1, document.documentElement.scrollHeight - innerHeight)), T = still ? 0 : t / 1000;
     const level = seaLevel();
@@ -535,6 +546,8 @@
     get constellationsOn() { return constOn; },
     setWeather: (name) => { fake = Object.hasOwn(PREVIEW, name) ? PREVIEW[name] : null; weather = fake; },
     astronomy: (ms, loc = here) => astronomy(ms, loc),
+    /* every constellation star as a sky position for a place and moment (az 0 = south, positive = west; alt in degrees) */
+    constellationData: (ms, loc = here) => { const d = ms / 864e5 - 10957.5; return CONST.map((cn) => ({ name: cn.name, lines: cn.lines, stars: cn.st.map((st) => ({ ...horizontal(d, st, loc), mag: st.mag })) })); },
     zoneOffset,
     info: () => ({ time: clock.now(), astro, when, sunAlt, dark, location: { ...here }, weather: weather && { ...weather, live } }),
   };
