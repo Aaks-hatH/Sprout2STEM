@@ -269,7 +269,7 @@
     ['Big Dipper', [[11.062, 61.751, 1.8], [11.031, 56.382, 2.4], [11.897, 53.695, 2.4], [12.257, 57.033, 3.3], [12.900, 55.960, 1.8], [13.399, 54.925, 2.2], [13.792, 49.313, 1.9]], [[0, 1], [1, 2], [2, 3], [3, 0], [3, 4], [4, 5], [5, 6]]],
     ['Southern Cross', [[12.443, -63.099, 0.8], [12.795, -59.689, 1.3], [12.519, -57.113, 1.6], [12.252, -58.749, 2.8]], [[0, 2], [1, 3]]],
   ].map(([name, st, lines]) => ({ name, lines, st: st.map(([ra, dec, mag]) => ({ ra: ra * 15 * rad, dec: dec * rad, mag })) }));
-  let constOn = false, constNames = [];
+  let constOn = false, constNames = [], keepConst = false; /* keepConst: the demo page keeps the lines on through the daytime */
   function drawConstellations(sea, top, a, T) {
     const d = clock.now() / 864e5 - 10957.5, room = Math.max(120, sea - top - 80), seen = [];
     x.save(); x.lineCap = 'round';
@@ -436,18 +436,19 @@
   lapseBtn.onclick = () => setLapse(!lapse);
   function setConst(on) {
     if (!on) setLapse(false);
-    constOn = on; info.hidden = !on; iBtn.setAttribute('aria-expanded', String(on));
+    constOn = on; infoOpen = on; if (!on) keepConst = false; info.hidden = !on; iBtn.setAttribute('aria-expanded', String(on));
     if (!on) constNames = [];
   }
   iBtn.onclick = () => setConst(!constOn);
   xBtn.onclick = () => { setConst(false); iBtn.focus(); };
-  let shownNames = '';
+  let shownNames = '', infoOpen = false;
   function skyUI(show, sea) {
     iBtn.hidden = !show;
-    if (!show) { if (constOn) setConst(false); return; }
+    if (!show) { if (constOn && !keepConst) setConst(false); info.hidden = true; return; }
+    info.hidden = !infoOpen;
     iBtn.style.top = Math.max(64, sea - 52) + 'px';
     info.style.bottom = Math.max(8, innerHeight - (sea - 60)) + 'px'; info.style.maxHeight = Math.max(140, sea - 76) + 'px';
-    if (constOn) {
+    if (infoOpen) {
       const t = constNames.length ? '<b>Above the horizon now:</b> ' + constNames.join(', ') + '.' : 'No named constellation is on screen right now.';
       if (t !== shownNames) { shownNames = t; infoNow.innerHTML = t; }
     }
@@ -530,6 +531,8 @@
     get weather() { return { ...weather, live }; },
     /* a new position: the weather is looked up again for it */
     setLocation: (lat, lon, tz = null) => { here = { lat, lon, tz }; explicit = true; if (!fake) { weather = null; live = false; } applyZone(); return loadSky(); },
+    constellations: (on) => { if (on) { constOn = true; keepConst = true; } else { keepConst = false; setConst(false); } },
+    get constellationsOn() { return constOn; },
     setWeather: (name) => { fake = Object.hasOwn(PREVIEW, name) ? PREVIEW[name] : null; weather = fake; },
     astronomy: (ms, loc = here) => astronomy(ms, loc),
     zoneOffset,
