@@ -70,9 +70,29 @@
   /* ---- the surface: sky, sun, clouds and a boat above the waterline. It scrolls away as you dive. ---- */
   const PUFF = [[0,4,5,2],[2,3,7,3],[4,1,5,5],[6,0,4,5],[9,2,4,4],[12,3,5,2],[15,4,5,1],[1,5,6,1],[8,5,5,1]];
   const SHADE = [[1,5,4,1],[5,4,2,1],[8,5,4,1],[13,4,3,1]];
+  /* ---- time of day, from the visitor's clock. Sunrise/sunset are approximated for about 40 degrees north.
+     Preview any sky with ?sky=dawn|day|sunset|night ---- */
+  const SKIES = {
+    dawn: { sky: ['#8fb3e0', '#f3c3c9', '#ffe6c4'], cloud: ['#fff1ee', '#ecc9d2'], water: [46, 112, 158] },
+    day: { sky: ['#81cbe8', '#a8dcef', '#f1f9ff'], cloud: ['#eef8fc', '#cfe4ec'], water: [40, 128, 174] },
+    sunset: { sky: ['#2c2a63', '#b25578', '#ffab66'], cloud: ['#e9909a', '#a95c86'], water: [52, 74, 124] },
+    night: { sky: ['#040920', '#0d1a40', '#263d6b'], cloud: ['#2c3d66', '#1f2e52'], water: [18, 58, 98] },
+  };
+  const forced = new URLSearchParams(location.search).get('sky');
+  function timeOfDay() {
+    if (Object.hasOwn(SKIES, forced)) return forced;
+    const now = new Date(), jan = new Date(now.getFullYear(), 0, 1);
+    const day = (now - jan) / 864e5, noon = now.getTimezoneOffset() < jan.getTimezoneOffset() ? 13 : 12;
+    const half = 6 + 1.45 * Math.cos((2 * Math.PI * (day - 172)) / 365), h = now.getHours() + now.getMinutes() / 60;
+    if (Math.abs(h - (noon - half)) < 0.75) return 'dawn';
+    if (Math.abs(h - (noon + half)) < 0.75) return 'sunset';
+    return h > noon - half && h < noon + half ? 'day' : 'night';
+  }
+  let when = timeOfDay();
+
   function cloud(a, b, s) {
-    for (const [i, j, w, h] of PUFF) R(Math.round(a + i * s), Math.round(b + j * s), w * s, h * s, '#eef8fc');
-    for (const [i, j, w, h] of SHADE) R(a + i * s, b + j * s, w * s, h * s, '#cfe4ec');
+    for (const [i, j, w, h] of PUFF) R(Math.round(a + i * s), Math.round(b + j * s), w * s, h * s, SKIES[when].cloud[0]);
+    for (const [i, j, w, h] of SHADE) R(a + i * s, b + j * s, w * s, h * s, SKIES[when].cloud[1]);
   }
   function boat(a, b, s) {
     x.save(); x.translate(Math.round(a), Math.round(b)); x.scale(s, s);
@@ -87,15 +107,24 @@
   }
   const wave = (a, sea, T) => sea + Math.sin(a * 0.011 + T * 0.7) * 4 + Math.sin(a * 0.024 - T * 0.3) * 3;
   function surface(sea, T) {
-    const g = x.createLinearGradient(0, sea - H * 0.75, 0, sea);
-    g.addColorStop(0, '#81cbe8'); g.addColorStop(0.6, '#a8dcef'); g.addColorStop(1, '#f1f9ff');
+    const g = x.createLinearGradient(0, sea - H * 0.75, 0, sea), [hi, mid, low] = SKIES[when].sky;
+    g.addColorStop(0, hi); g.addColorStop(0.6, mid); g.addColorStop(1, low);
     R(0, 0, W, sea + 8, g);
     const top = sea - seaY, u = Math.max(0.5, Math.min(1.15, W / 1300)); /* top = where the page's first pixel is now */
-    const sx = W * 0.82, sy = top + 62, s = 110 * u;
-    const halo = x.createRadialGradient(sx + s / 2, sy + s / 2, s / 3, sx + s / 2, sy + s / 2, s * 2);
-    halo.addColorStop(0, 'rgba(255,223,133,.55)'); halo.addColorStop(1, 'rgba(255,223,133,0)');
-    R(sx - s * 1.5, sy - s * 1.5, s * 4, s * 4, halo);
-    R(sx, sy, s, s, '#ffdf85'); R(sx - 8 * u, sy + 14 * u, s + 16 * u, s - 28 * u, '#ffeaa7');
+    if (when === 'night') {
+      for (let i = 0; i < 110; i++) R(n(i + 200) * W, top + n(i + 320) * seaY * 0.85, i % 9 ? 2 : 4, i % 9 ? 2 : 4, `rgba(232,241,255,${0.35 + 0.55 * Math.abs(Math.sin(T * 0.8 + i))})`);
+      const m = 14 * u, mx = W * (W < 600 ? 0.08 : 0.83), my = W < 600 ? sea - 135 : top + 84; /* crescent moon; low on phones so it clears the text */
+      [[2, 4], [1, 3], [0, 3], [0, 2], [0, 3], [1, 4], [2, 5]].forEach(([from, len], row) => R(mx + from * m, my + row * m, len * m, m + 1, '#f4f1d0'));
+    } else {
+      const low_ = when !== 'day', s = 110 * u;
+      const sx = W * (when === 'dawn' ? 0.06 : W < 600 ? 0.08 : 0.82), sy = low_ ? sea - s * 0.75 : W < 600 ? sea - 135 : top + 62;
+      const c = when === 'sunset' ? '255,150,90' : '255,223,133';
+      const halo = x.createRadialGradient(sx + s / 2, sy + s / 2, s / 3, sx + s / 2, sy + s / 2, s * 2);
+      halo.addColorStop(0, `rgba(${c},.6)`); halo.addColorStop(1, `rgba(${c},0)`);
+      R(sx - s * 1.5, sy - s * 1.5, s * 4, s * 4, halo);
+      const body = when === 'sunset' ? ['#ff9a5c', '#ffb473'] : ['#ffdf85', '#ffeaa7'];
+      R(sx, sy, s, s, body[0]); R(sx - 8 * u, sy + 14 * u, s + 16 * u, s - 28 * u, body[1]);
+    }
     for (const [cx, cy, cs] of [[0.08, 0.02, 20], [0.56, 0.01, 12], [0.38, 0.34, 15], [-0.07, 0.4, 11], [0.86, 0.45, 14]]) {
       const size = cs * u, span = W + size * 20;
       cloud(wrap(cx * W + T * cs * 0.25 + size * 20, span) - size * 20, top + cy * seaY + 18, size);
@@ -106,11 +135,71 @@
   }
   let seaY = 0;
 
+  /* ---- event buoys on the waterline. The events section sends its list (sea:events); RSVP asks it to open its own dialog (sea:rsvp). ---- */
+  const buoys = document.createElement('div'), card = document.createElement('div');
+  buoys.className = 'buoys'; card.className = 'buoy-card'; card.hidden = true;
+  card.setAttribute('role', 'dialog'); card.id = 'buoy-card';
+  let events = [], openBtn = null;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  function closeCard(refocus) {
+    if (!openBtn) return;
+    card.hidden = true; openBtn.setAttribute('aria-expanded', 'false');
+    if (refocus) openBtn.focus();
+    openBtn = null;
+  }
+  function openCard(ev, btn) {
+    const again = openBtn === btn; closeCard();
+    if (again) return;
+    openBtn = btn; btn.setAttribute('aria-expanded', 'true');
+    card.textContent = ''; card.setAttribute('aria-label', ev.title);
+    card.append(el('b', '', ev.title));
+    const facts = [ev.date, ev.time, ev.location].filter(Boolean);
+    facts.forEach((f) => card.append(el('span', '', f)));
+    if (ev.rsvpEnabled && ev.capacity && !ev.rsvpUrl) card.append(el('span', 'buoy-card__spots', ev.full ? 'Full, waitlist open' : ev.spotsLeft + (ev.spotsLeft === 1 ? ' spot left' : ' spots left')));
+    let act;
+    if (/^https?:\/\//i.test(ev.rsvpUrl || '')) { act = el('a', 'cp-btn cp-btn--gold', 'RSVP'); act.href = ev.rsvpUrl; act.target = '_blank'; act.rel = 'noopener noreferrer'; }
+    else if (ev.rsvpEnabled) { act = el('button', 'cp-btn cp-btn--gold', ev.full ? 'Join waitlist' : 'RSVP'); act.type = 'button'; act.onclick = () => { closeCard(); dispatchEvent(new CustomEvent('sea:rsvp', { detail: ev.id })); }; }
+    else { act = el('a', 'cp-btn', 'See details'); act.href = '#events'; act.onclick = () => closeCard(); }
+    card.append(act);
+    card.hidden = false;
+    const r = btn.getBoundingClientRect(), half = card.offsetWidth / 2;
+    card.style.left = Math.max(8, Math.min(innerWidth - half * 2 - 8, r.left + r.width / 2 - half)) + 'px';
+    card.style.top = Math.max(8 + scrollY, r.top + scrollY - card.offsetHeight - 10) + 'px';
+    act.focus({ preventScroll: true });
+  }
+  function renderBuoys() {
+    closeCard(); buoys.textContent = '';
+    const next = events.filter((e) => !e.past).sort((a, b) => String(a.startsAt || '9').localeCompare(String(b.startsAt || '9'))).slice(0, innerWidth < 700 ? 2 : 3);
+    next.forEach((ev, i) => {
+      const b = el('button', 'buoy'); b.type = 'button';
+      b.style.left = (innerWidth < 700 ? [58, 82] : [66, 78, 90])[i] + '%';
+      b.style.animationDelay = -i * 0.9 + 's';
+      b.setAttribute('aria-label', 'Event: ' + [ev.title, ev.date].filter(Boolean).join(', '));
+      b.setAttribute('aria-expanded', 'false'); b.setAttribute('aria-controls', 'buoy-card');
+      b.append(el('span', 'buoy__tag', ev.date || ev.title), el('i', 'buoy__float'));
+      b.onclick = () => openCard(ev, b);
+      buoys.append(b);
+    });
+  }
+  function placeBuoys(level) {
+    buoys.hidden = level === null;
+    if (level === null) closeCard(); else buoys.style.top = level + 'px';
+  }
+  document.body.append(buoys, card);
+  addEventListener('sea:events', (e) => { events = Array.isArray(e.detail) ? e.detail : []; renderBuoys(); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCard(true); });
+  addEventListener('pointerdown', (e) => { if (!card.contains(e.target) && !(openBtn && openBtn.contains(e.target))) closeCard(); });
+  let wasNarrow = innerWidth < 700;
+  addEventListener('resize', () => { closeCard(); if (wasNarrow !== innerWidth < 700) { wasNarrow = !wasNarrow; renderBuoys(); } });
+
   function draw(t) {
     depth += (scrollY - depth) * (still ? 1 : 0.1);
     const k = Math.min(1, depth / Math.max(1, document.documentElement.scrollHeight - innerHeight)), T = still ? 0 : t / 1000;
     const level = seaLevel();
     seaY = level === null ? 0 : level;
+    when = timeOfDay();
+    document.body.dataset.sky = when;
+    placeBuoys(level);
     const sea = level === null ? -60 : level - scrollY; /* follows the real scroll, so it stays glued to the text */
     document.body.classList.toggle('at-surface', sea > 70);
     if (sea > -12) surface(sea, T);
@@ -118,10 +207,11 @@
     x.beginPath(); x.moveTo(0, wave(0, sea, T));
     for (let a = 12; a <= W + 12; a += 12) x.lineTo(a, wave(a, sea, T));
     x.lineTo(W + 12, H); x.lineTo(0, H); x.closePath(); x.clip(); /* everything below is underwater */
-    /* bright blue just under the surface, almost black further down */
+    /* darkens gradually over the whole page: bright at the surface, deep navy only near the bottom */
+    const span = Math.max(H, document.documentElement.scrollHeight - seaY);
     for (let y = Math.max(0, Math.floor(sea) - 8); y < H; y += 6) {
-      const m = Math.min(1, k * 0.85 + Math.max(0, y - sea) / (H * 0.5));
-      R(0, y, W, 7, `rgb(${Math.round(31 - 26 * m)},${Math.round(86 - 76 * m)},${Math.round(128 - 108 * m)})`);
+      const m = Math.max(0, Math.min(1, (y - sea) / span));
+      R(0, y, W, 7, `rgb(${SKIES[when].water.map((v, i) => Math.round(v + ([5, 10, 20][i] - v) * m))})`);
     }
     if (k < 0.4) { x.globalAlpha = 0.12 * (1 - k / 0.4); for (let i = 0; i < 6; i++) for (let y = 0; y < H * 0.6; y += 6) R(n(i + 60) * W + y * 0.35 + Math.sin(T / 1.5 + i) * 10, Math.max(0, sea) + y, 16, 6, '#cff6ff'); x.globalAlpha = 1; }
     for (let i = 0; i < 90; i++) R(n(i) * W, wrap(n(i + 3) * H + T * (3 + n(i) * 8) - depth * 0.35, H), 2, 2, '#bee0f840');
