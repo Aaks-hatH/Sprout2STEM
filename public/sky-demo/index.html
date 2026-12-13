@@ -32,6 +32,8 @@
   select option { color: #000; }
   input[type=number] { width: 86px; }
   label { color: var(--dim); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  .lookLink { color: var(--ink); text-decoration: none; background: rgba(255, 209, 102, .18); border: 1px solid var(--gold); border-radius: 8px; padding: 6px 10px; }
+  .lookLink:hover { background: rgba(255, 209, 102, .3); }
   .jump button { font-size: 12px; padding: 4px 9px; }
   .hint { color: var(--dim); font-size: 12px; margin: 0; }
   .hint code { color: var(--ink); }
@@ -68,6 +70,7 @@
     <button id="live" title="Real time at this place, no looping">Live</button>
     <button id="stars" aria-pressed="false" title="Draw the constellations (they show once it is dark)">Constellations</button>
     <button id="cycle" aria-pressed="false" title="Step through a whole lunar month, one day at a time">Moon cycle</button>
+    <a class="lookLink" href="./look/" title="Use your phone's location and compass to see the sun, moon and constellations where they really are">Look around (phone)</a>
     <button id="mode" title="Switch between the next real sunset and the next full-moon night">Next sunset</button>
     <label>Place
       <select id="place"></select>
