@@ -35,7 +35,10 @@
   .jump button { font-size: 12px; padding: 4px 9px; }
   .hint { color: var(--dim); font-size: 12px; margin: 0; }
   .hint code { color: var(--ink); }
-  @media (max-width: 560px) { .clock { font-size: 30px; } .hud { padding: 12px; } }
+  .hud.min .more { display: none; }
+  .hud.min { gap: 8px; }
+  @media (max-width: 560px) { .clock { font-size: 26px; } .hud { padding: 10px 12px; left: 8px; right: 8px; bottom: 8px; gap: 8px; } .chart { height: 52px; } .phase b { font-size: 15px; } .phase span { font-size: 11px; } .date { font-size: 12px; } }
+  @media (max-height: 640px) and (orientation: landscape) { .hud { max-width: 420px; } }
 </style>
 <script>
   /* everything here is real data. To look elsewhere: ?place=Tokyo, ?lat=35.68&lon=139.69, ?ip=...; ?weather=rain only if you want to fake it */
@@ -53,6 +56,7 @@
   <div class="chart" id="chart" title="Drag to move through the day" role="slider" aria-label="Time of day" tabindex="0">
     <svg id="svg" viewBox="0 0 600 74" preserveAspectRatio="none"></svg>
   </div>
+  <div class="more" id="more">
   <div class="row jump" id="jump" aria-label="Jump to"></div>
   <div class="row">
     <button id="play" aria-pressed="true">Pause</button>
@@ -69,6 +73,8 @@
   </div>
   <p class="hint" id="wx">&nbsp;</p>
   <p class="hint">Real sun, moon and weather. The loop starts 90 minutes before the next sunset (or the next full-moon night) and replays that 24 hours. Try <code>?place=Tokyo</code> <code>?lat=&amp;lon=</code> <code>?ip=</code> <code>?time=18:30</code> <code>?speed=600</code></p>
+  </div>
+  <div class="row"><button id="fold" aria-expanded="true" aria-controls="more">Hide controls</button><span class="hint" id="wxmini"></span></div>
 </section>
 
 <script src="/ocean.js"></script>
@@ -143,6 +149,7 @@
     const [a, b] = label(i); $('phase').textContent = a;
     $('alts').textContent = `${b} · sun ${i.astro.sun.alt.toFixed(0)}° · moon ${i.astro.moon.alt.toFixed(0)}° (${Math.round(i.astro.moon.lit * 100)}% lit)`;
     const w = i.weather; $('wx').textContent = w && w.code != null ? (w.live ? 'Live weather: ' : 'Preview weather: ') + wxName(w.code) + ', ' + w.cloud + '% cloud' + (i.location.name ? ' · ' + i.location.name : '') : 'No live weather (server not reachable): showing a clear sky';
+    $('wxmini').textContent = $('wx').textContent;
     const h = $('head'); if (h && !live) { const x = ((((t - win.from) % DAY) + DAY) % DAY) / DAY * 600; h.setAttribute('x1', x); h.setAttribute('x2', x); }
     if (h && live) { h.setAttribute('x1', -10); h.setAttribute('x2', -10); }
     requestAnimationFrame(tick);
@@ -167,6 +174,10 @@
   $('chart').addEventListener('pointerup', () => (drag = false));
   $('chart').addEventListener('keydown', (e) => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { C.set(C.time + d * 15 * 6e4); e.preventDefault(); } });
 
+  const hud = document.querySelector('.hud'), fold = $('fold');
+  const setFold = (min) => { hud.classList.toggle('min', min); fold.textContent = min ? 'Show controls' : 'Hide controls'; fold.setAttribute('aria-expanded', String(!min)); };
+  fold.onclick = () => setFold(!hud.classList.contains('min'));
+  setFold(innerWidth < 700 || innerHeight < 640); /* phones start with just the clock, so the sky stays visible */
   C.ready.then(() => { /* real position (and time zone, weather) are in, either from the URL or looked up from your IP */
     const here = C.location; loc = { lat: here.lat, lon: here.lon, tz: here.tz };
     $('lat').value = loc.lat; $('lon').value = loc.lon;
