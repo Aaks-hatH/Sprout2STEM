@@ -1,0 +1,13 @@
+{
+  "name": "Sprout2STEM",
+  "short_name": "Sprout2STEM",
+  "description": "Accessible, student-led STEM education in South Brunswick, NJ.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#061020",
+  "theme_color": "#061020",
+  "icons": [
+    { "src": "/assets/Logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/assets/logo-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
