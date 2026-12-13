@@ -150,13 +150,19 @@
   fact.className = 'fact'; fact.setAttribute('aria-hidden', 'true');
   fact.innerHTML = '<b></b><span></span>';
   document.body.append(fact);
-  let factIdx = -1, factTimer = 0;
-  function showFact(i) {
-    clearTimeout(factTimer);
-    if (i < 0) { fact.classList.remove('on'); return; }
+  /* facts pop up at random spots on the left edge, at random times, then fade away */
+  let lastFact = -1;
+  const later = () => setTimeout(popFact, 4000 + Math.random() * 7000);
+  function popFact() {
+    if (document.hidden) return later();
+    let i; do { i = Math.floor(Math.random() * FACTS.length); } while (i === lastFact && FACTS.length > 1);
+    lastFact = i;
     fact.querySelector('b').textContent = FACTS[i][1]; fact.querySelector('span').textContent = FACTS[i][2];
-    fact.classList.add('on'); factTimer = setTimeout(() => fact.classList.remove('on'), 7000);
+    fact.style.top = (14 + Math.random() * 56).toFixed(1) + 'vh';
+    fact.classList.add('on');
+    setTimeout(() => { fact.classList.remove('on'); later(); }, 5500);
   }
+  setTimeout(popFact, 2500);
 
   let lastY = scrollY, tilt = 0, vel = 0;
   (function loop() {
@@ -166,8 +172,6 @@
     const top = 84 + k * Math.max(0, innerHeight - 84 - 130);
     sub.style.transform = `translateY(${top.toFixed(1)}px) rotate(${(-tilt * 38).toFixed(1)}deg)`;
     sub.style.setProperty('--lamp', Math.min(1, Math.max(0, (k - 0.12) / 0.2)).toFixed(2));
-    let idx = -1; FACTS.forEach((f, i) => { if (k >= f[0]) idx = i; });
-    if (idx !== factIdx) { factIdx = idx; showFact(idx); }
     requestAnimationFrame(loop);
   })();
 })();
