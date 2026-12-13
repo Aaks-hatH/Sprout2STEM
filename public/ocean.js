@@ -120,7 +120,7 @@
 })();
 
 
-/* Submarine scroll indicator + depth facts + glitch intro */
+/* Submarine scroll indicator + depth facts */
 (() => {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const NS = 'http://www.w3.org/2000/svg';
@@ -170,27 +170,4 @@
     if (idx !== factIdx) { factIdx = idx; showFact(idx); }
     requestAnimationFrame(loop);
   })();
-
-  /* glitch intro: heading scrambles, then resolves left to right */
-  if (still) return;
-  const mo = new MutationObserver(() => {
-    const h1 = document.querySelector('.g-hero h1');
-    if (!h1 || h1.dataset.glitched) return;
-    h1.dataset.glitched = '1'; mo.disconnect();
-    const nodes = [], w = document.createTreeWalker(h1, NodeFilter.SHOW_TEXT);
-    for (let t; (t = w.nextNode());) nodes.push([t, t.nodeValue]);
-    const total = nodes.reduce((s, [, v]) => s + v.length, 0), G = '\u2588\u2593\u2592\u2591#%&01<>/\\|', t0 = performance.now(), DUR = 1300;
-    h1.classList.add('glitch');
-    (function step(now) {
-      const p = Math.min(1, (now - t0) / DUR), solid = Math.floor(p * total * 1.15);
-      let seen = 0;
-      nodes.forEach(([node, orig]) => {
-        node.nodeValue = [...orig].map((ch, j) => (ch === ' ' || seen + j < solid ? ch : G[(Math.random() * G.length) | 0])).join('');
-        seen += orig.length;
-      });
-      if (p < 1) requestAnimationFrame(step);
-      else { nodes.forEach(([node, orig]) => { node.nodeValue = orig; }); setTimeout(() => h1.classList.remove('glitch'), 200); }
-    })(t0);
-  });
-  mo.observe(document.getElementById('root'), { childList: true, subtree: true });
 })();
