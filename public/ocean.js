@@ -47,3 +47,22 @@
   new MutationObserver(scan).observe(document.getElementById('root'), { childList: true, subtree: true });
   scan();
 })();
+
+/* Hero parallax: scroll depth + pointer tilt, written to CSS variables on .g-hero (see home.css) */
+(() => {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  let mx = 0, my = 0, cx = 0, cy = 0, cs = -1;
+  addEventListener('pointermove', (e) => { mx = (e.clientX / innerWidth - 0.5) * 2; my = (e.clientY / innerHeight - 0.5) * 2; }, { passive: true });
+  (function tick() {
+    const hero = document.querySelector('.g-hero');
+    if (hero) {
+      const sy = Math.min(scrollY, innerHeight * 1.3);
+      cx += (mx - cx) * 0.08; cy += (my - cy) * 0.08;
+      if (sy !== cs || Math.abs(mx - cx) > 0.001 || Math.abs(my - cy) > 0.001) {
+        cs = sy; const st = hero.style;
+        st.setProperty('--sy', sy.toFixed(1)); st.setProperty('--mx', cx.toFixed(3)); st.setProperty('--my', cy.toFixed(3));
+      }
+    }
+    requestAnimationFrame(tick);
+  })();
+})();
