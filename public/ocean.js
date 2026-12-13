@@ -1,5 +1,6 @@
 /* Pixel ocean behind the home page; you dive as you scroll.
-   Fish shape adapted from OpenKrillion (MIT License, Copyright (c) 2026 OpenKrillion contributors). */
+   Sky, clouds, boat and fish shapes adapted from OpenKrillion (MIT License, Copyright (c) 2026 OpenKrillion contributors).
+   Full license: /OPENKRILLION-LICENSE.txt */
 (() => {
   const c = document.createElement('canvas'), x = c.getContext('2d'), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const meter = document.createElement('div');
@@ -66,23 +67,80 @@
     x.globalAlpha = 1;
   }
 
+  /* ---- the surface: sky, sun, clouds and a boat above the waterline. It scrolls away as you dive. ---- */
+  const PUFF = [[0,4,5,2],[2,3,7,3],[4,1,5,5],[6,0,4,5],[9,2,4,4],[12,3,5,2],[15,4,5,1],[1,5,6,1],[8,5,5,1]];
+  const SHADE = [[1,5,4,1],[5,4,2,1],[8,5,4,1],[13,4,3,1]];
+  function cloud(a, b, s) {
+    for (const [i, j, w, h] of PUFF) R(Math.round(a + i * s), Math.round(b + j * s), w * s, h * s, '#eef8fc');
+    for (const [i, j, w, h] of SHADE) R(a + i * s, b + j * s, w * s, h * s, '#cfe4ec');
+  }
+  function boat(a, b, s) {
+    x.save(); x.translate(Math.round(a), Math.round(b)); x.scale(s, s);
+    for (const [i, j, w, h] of [[0,-5,2,3],[1,-6,3,5],[3,-4,23,3],[4,-1,20,1],[5,0,18,1],[23,-5,4,2],[26,-7,4,1],[25,-6,3,2],[10,-10,10,1],[11,-9,2,5],[17,-9,2,5],[14,-20,1,11]]) R(i, j, w, h, '#0b2436');
+    for (const [i, j, w, h] of [[9,-17,5,3],[10,-19,4,2],[8,-16,6,2],[7,-15,3,1]]) R(i, j, w, h, '#ff6f91');
+    R(13, -9, 1, 3, '#9cc9d8'); R(16, -9, 1, 3, '#9cc9d8'); x.restore();
+  }
+  /* waterline in page pixels: just above the hero's intro text, so words never straddle it */
+  function seaLevel() {
+    const hero = document.querySelector('.g-hero'), lead = hero && hero.querySelector('.g-lead');
+    return lead ? hero.offsetTop + lead.offsetTop - 34 : null;
+  }
+  const wave = (a, sea, T) => sea + Math.sin(a * 0.011 + T * 0.7) * 4 + Math.sin(a * 0.024 - T * 0.3) * 3;
+  function surface(sea, T) {
+    const g = x.createLinearGradient(0, sea - H * 0.75, 0, sea);
+    g.addColorStop(0, '#81cbe8'); g.addColorStop(0.6, '#a8dcef'); g.addColorStop(1, '#f1f9ff');
+    R(0, 0, W, sea + 8, g);
+    const top = sea - seaY, u = Math.max(0.5, Math.min(1.15, W / 1300)); /* top = where the page's first pixel is now */
+    const sx = W * 0.82, sy = top + 62, s = 110 * u;
+    const halo = x.createRadialGradient(sx + s / 2, sy + s / 2, s / 3, sx + s / 2, sy + s / 2, s * 2);
+    halo.addColorStop(0, 'rgba(255,223,133,.55)'); halo.addColorStop(1, 'rgba(255,223,133,0)');
+    R(sx - s * 1.5, sy - s * 1.5, s * 4, s * 4, halo);
+    R(sx, sy, s, s, '#ffdf85'); R(sx - 8 * u, sy + 14 * u, s + 16 * u, s - 28 * u, '#ffeaa7');
+    for (const [cx, cy, cs] of [[0.08, 0.02, 20], [0.56, 0.01, 12], [0.38, 0.34, 15], [-0.07, 0.4, 11], [0.86, 0.45, 14]]) {
+      const size = cs * u, span = W + size * 20;
+      cloud(wrap(cx * W + T * cs * 0.25 + size * 20, span) - size * 20, top + cy * seaY + 18, size);
+    }
+    const bs = Math.max(2.6, Math.min(8, W / 250));
+    boat(W * 0.22, sea + 3 + Math.sin(T * 1.3) * 2, bs);
+    for (let y = 0; y < sea; y += 4) R(0, y, W, 1, 'rgba(10,50,80,.045)');
+  }
+  let seaY = 0;
+
   function draw(t) {
     depth += (scrollY - depth) * (still ? 1 : 0.1);
     const k = Math.min(1, depth / Math.max(1, document.documentElement.scrollHeight - innerHeight)), T = still ? 0 : t / 1000;
-    /* surface blue at the top, almost black at the bottom */
-    for (let i = 0; i < 14; i++) { const m = Math.min(1, k + (i / 13) * 0.18); R(0, (i * H) / 14, W, H / 14 + 2, `rgb(${Math.round(40 - 39 * m)},${Math.round(140 - 137 * m)},${Math.round(185 - 175 * m)})`); }
-    if (k < 0.4) { x.globalAlpha = 0.12 * (1 - k / 0.4); for (let i = 0; i < 6; i++) for (let y = 0; y < H * 0.75; y += 6) R(n(i + 60) * W + y * 0.35 + Math.sin(T / 1.5 + i) * 10, y, 16, 6, '#cff6ff'); x.globalAlpha = 1; }
+    const level = seaLevel();
+    seaY = level === null ? 0 : level;
+    const sea = level === null ? -60 : level - scrollY; /* follows the real scroll, so it stays glued to the text */
+    document.body.classList.toggle('at-surface', sea > 70);
+    if (sea > -12) surface(sea, T);
+    x.save();
+    x.beginPath(); x.moveTo(0, wave(0, sea, T));
+    for (let a = 12; a <= W + 12; a += 12) x.lineTo(a, wave(a, sea, T));
+    x.lineTo(W + 12, H); x.lineTo(0, H); x.closePath(); x.clip(); /* everything below is underwater */
+    /* bright blue just under the surface, almost black further down */
+    for (let y = Math.max(0, Math.floor(sea) - 8); y < H; y += 6) {
+      const m = Math.min(1, k * 0.85 + Math.max(0, y - sea) / (H * 0.5));
+      R(0, y, W, 7, `rgb(${Math.round(31 - 26 * m)},${Math.round(86 - 76 * m)},${Math.round(128 - 108 * m)})`);
+    }
+    if (k < 0.4) { x.globalAlpha = 0.12 * (1 - k / 0.4); for (let i = 0; i < 6; i++) for (let y = 0; y < H * 0.6; y += 6) R(n(i + 60) * W + y * 0.35 + Math.sin(T / 1.5 + i) * 10, Math.max(0, sea) + y, 16, 6, '#cff6ff'); x.globalAlpha = 1; }
     for (let i = 0; i < 90; i++) R(n(i) * W, wrap(n(i + 3) * H + T * (3 + n(i) * 8) - depth * 0.35, H), 2, 2, '#bee0f840');
     for (let i = 0; i < (W < 600 ? 12 : 24); i++) {
       const d = i % 2 ? 1 : -1, glow = k > 0.45 && i % 3 === 0;
       fish(wrap(n(i + 32) * W + T * (8 + n(i + 40) * 26) * d, W + 120) - 60, wrap(n(i + 7) * H - depth * 0.3, H), 1.2 + n(i + 9) * 2, d, glow ? '#0b515e' : i % 5 ? '#04192a' : '#0a3550', glow ? '#52cdd6' : '#3f7f9f');
     }
     deep(k, T);
+    x.globalAlpha = sm(0.04, 0.2, k); /* seaweed only once you're down there */
     for (let i = 0; i < W / 40; i++) { const h = 40 + n(i) * 90; for (let y = 0; y < h; y += 4) R(i * 40 + Math.sin(T + i + y / 30) * y / 9, H - y, 5, 5, i % 3 ? '#1d6b55' : '#3fa36a'); }
-    meter.textContent = Math.round(depth / 2) + ' m';
+    x.restore();
+    if (sea > -12) { x.strokeStyle = 'rgba(205,240,250,.75)'; x.lineWidth = 2; x.beginPath(); for (let a = 0; a <= W + 12; a += 12) x.lineTo(a, wave(a, sea, T)); x.stroke(); }
+    meter.textContent = Math.max(0, Math.round((depth - seaY) / 2)) + ' m';
   }
   function size() { W = innerWidth; H = innerHeight; c.width = W / 2; c.height = H / 2; x.setTransform(0.5, 0, 0, 0.5, 0, 0); draw(last); }
   addEventListener('resize', size); size();
+  /* the hero is rendered by React after this file runs, so redraw once it shows up */
+  const ready = new MutationObserver(() => { if (document.querySelector('.g-lead')) { ready.disconnect(); draw(last); } });
+  ready.observe(document.getElementById('root'), { childList: true, subtree: true });
   if (still) addEventListener('scroll', () => draw(0), { passive: true });
   else (function loop(t = 0) { if (!document.hidden && t - last > 32) { last = t; draw(t); } requestAnimationFrame(loop); })();
 })();
@@ -154,7 +212,7 @@
   let lastFact = -1;
   const later = () => setTimeout(popFact, 4000 + Math.random() * 7000);
   function popFact() {
-    if (document.hidden) return later();
+    if (document.hidden || document.body.classList.contains('at-surface')) return later();
     let i; do { i = Math.floor(Math.random() * FACTS.length); } while (i === lastFact && FACTS.length > 1);
     lastFact = i;
     fact.querySelector('b').textContent = FACTS[i][1]; fact.querySelector('span').textContent = FACTS[i][2];
