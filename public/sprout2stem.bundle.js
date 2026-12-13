@@ -896,11 +896,8 @@
      ========================================================================== */
 
   function VikingShieldLogo() {
-    return h('div', { className: 'cp-brand__mark', 'aria-hidden': 'true' },
-      h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none' },
-        h('path', { d: 'M12 21V12', stroke: '#052e16', strokeWidth: '2.2', strokeLinecap: 'round' }),
-        h('path', { d: 'M12 13.5C12 8.8 8.6 6.2 3.8 6.2c0 4.6 3 7.5 8.2 7.3z', fill: '#052e16' }),
-        h('path', { d: 'M12 11.5c0-4.2 2.9-6.9 8.2-6.9 0 4.6-3.2 7.2-8.2 6.9z', fill: '#052e16' })));
+    /* clover mark: shape comes from /assets/logo-mask.svg via CSS mask (see home.css) */
+    return h('span', { className: 'cp-brand__mark', 'aria-hidden': 'true' });
   }
 
   function AboutVegvisirSchematic() {
@@ -1827,7 +1824,11 @@
 
   function HeroSection() {
     const btn = (href, label, main) => h('a', { href, className: 'cp-btn ' + (main ? 'cp-btn--gold' : '') }, label);
+    const bubbles = Array.from({ length: 16 }, (_, i) =>
+      h('i', { key: i, style: { '--x': (4 + ((i * 37) % 92)) + '%', '--s': (6 + ((i * 7) % 5) * 4) + 'px', '--d': (9 + ((i * 5) % 8)) + 's', '--l': (-(i * 1.7)) + 's' } }));
     return h('section', { id: 'home', className: 'g-hero' },
+      h('div', { className: 'g-fx', 'aria-hidden': 'true' },
+        h('span', { className: 'g-rays' }), h('span', { className: 'g-glow' }), h('span', { className: 'g-clover' }), bubbles),
       h('p', { className: 'g-where' }, 'South Brunswick High School, featured chapter'),
       h('h1', null, 'Grow your', h('span', null, 'path in STEM')),
       h('p', { className: 'g-lead' }, 'Accessible STEM education powered by student collaboration across computer science, mathematics, and scientific discovery.'),
