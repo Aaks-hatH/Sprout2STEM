@@ -58,3 +58,51 @@ body .cp-nav__link,body .cp-nav__link:hover,body .cp-nav__link.is-active{border-
 body .cp-nav__link::after{display:none}
 body .cp-nav__link.is-active{color:var(--sun);box-shadow:inset 0 -3px 0 var(--sun)}
 body .cp-brand__title{font-family:'Atkinson Hyperlegible',system-ui,sans-serif;font-weight:700}
+
+/* ===== brand: clover mark, drawn through a CSS mask ===== */
+body .cp-brand__mark{width:3.1rem;height:3.1rem;border:0;border-radius:0;box-shadow:none;display:block;
+  background:linear-gradient(150deg,#d8ffb0 0%,#7ee08a 45%,#2fb872 100%);
+  -webkit-mask:url(/assets/logo-mask.svg) center/contain no-repeat;mask:url(/assets/logo-mask.svg) center/contain no-repeat;
+  filter:drop-shadow(0 0 10px rgba(126,224,138,.55));transition:transform .4s cubic-bezier(.3,1.6,.5,1),filter .3s}
+body .cp-brand:hover .cp-brand__mark{transform:rotate(-12deg) scale(1.12);filter:drop-shadow(0 0 16px rgba(126,224,138,.9))}
+body .cp-brand__title{font-size:1.2rem;text-shadow:0 2px 0 var(--edge),0 0 18px rgba(2,8,20,.7)}
+body .cp-brand__sub{text-shadow:0 1px 0 var(--edge)}
+
+/* ===== nav: no background at all, everything floats over the sea ===== */
+body .cp-nav__inner,body .cp-nav__inner[class]{background:none!important;border:0!important;box-shadow:none!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border-radius:0}
+body .cp-nav__link{color:#e3f1f5;font-size:1rem;text-shadow:0 2px 0 var(--edge),0 0 14px rgba(2,8,20,.8)}
+body .cp-nav__link:hover{color:var(--leaf);background:none}
+body .cp-nav__link.is-active{color:var(--sun);box-shadow:inset 0 -3px 0 var(--sun)}
+@media (max-width:1000px){body .cp-nav ul.cp-nav__links{-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}}
+
+/* ===== hero: bigger type, more air, more life ===== */
+body .g-hero{position:relative;justify-content:center;min-height:max(100svh,760px);padding:clamp(120px,16vh,190px) 20px clamp(120px,16vh,190px)}
+body .g-hero>:not(.g-fx){position:relative;z-index:1}
+body .g-where{font-size:clamp(1rem,1.6vw,1.35rem);margin:0 0 clamp(18px,3vh,30px);padding:8px 18px;background:rgba(2,8,20,.45);border:3px solid var(--edge);box-shadow:0 4px 0 var(--edge)}
+body .g-hero h1{font-size:clamp(64px,14.5vw,236px);line-height:.88;letter-spacing:-.01em;text-shadow:-.04em .035em var(--coral),.04em -.035em #2a9fc4,0 .08em 0 var(--edge);animation:g-bob 6s ease-in-out infinite}
+body .g-hero h1 span{background:linear-gradient(100deg,#f4f7e8 0%,#f4f7e8 40%,#b9ffb0 50%,#f4f7e8 60%,#f4f7e8 100%) 0 0/250% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;
+  filter:drop-shadow(-.04em .035em 0 var(--coral)) drop-shadow(.04em -.035em 0 #2a9fc4);text-shadow:none;animation:g-shine 5s linear infinite}
+body .g-lead{max-width:min(860px,92vw);font-size:clamp(1.25rem,2.1vw,1.8rem);line-height:1.5;margin:clamp(28px,4vh,44px) 0 clamp(32px,5vh,52px)}
+body .g-acts{gap:20px}
+body .g-acts .cp-btn{font-size:clamp(1.15rem,1.6vw,1.45rem);padding:.95em 1.7em}
+body .g-dive{font-size:1.25rem;margin-top:clamp(40px,7vh,72px);animation:g-nudge 1.8s ease-in-out infinite}
+body .g-fx{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+body .g-rays{position:absolute;left:50%;top:-10%;width:160%;height:110%;transform:translateX(-50%);
+  background:repeating-conic-gradient(from 180deg at 50% 0,rgba(207,246,255,.16) 0 3deg,transparent 3deg 11deg);
+  -webkit-mask:radial-gradient(ellipse at 50% 0,#000,transparent 70%);mask:radial-gradient(ellipse at 50% 0,#000,transparent 70%);animation:g-sway 14s ease-in-out infinite alternate}
+body .g-glow{position:absolute;left:50%;top:46%;width:min(1100px,120vw);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;
+  background:radial-gradient(closest-side,rgba(126,224,138,.26),rgba(42,159,196,.14) 55%,transparent);animation:g-pulse 5s ease-in-out infinite}
+body .g-clover{position:absolute;left:50%;top:48%;width:min(760px,95vw);aspect-ratio:1;transform:translate(-50%,-50%);opacity:.13;
+  background:linear-gradient(150deg,#d8ffb0,#7ee08a 50%,#2a9fc4);-webkit-mask:url(/assets/logo-mask.svg) center/contain no-repeat;mask:url(/assets/logo-mask.svg) center/contain no-repeat;animation:g-spin 60s linear infinite}
+body .g-fx i{position:absolute;bottom:-30px;left:var(--x);width:var(--s);height:var(--s);border:2px solid rgba(207,246,255,.7);background:rgba(207,246,255,.12);border-radius:0;
+  animation:g-rise var(--d) linear var(--l) infinite}
+@keyframes g-rise{to{transform:translate(24px,-115vh)}}
+@keyframes g-spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+@keyframes g-pulse{50%{transform:translate(-50%,-50%) scale(1.08);opacity:.8}}
+@keyframes g-sway{to{transform:translateX(-50%) rotate(4deg)}}
+@keyframes g-shine{to{background-position:-250% 0}}
+@keyframes g-bob{50%{transform:translateY(-8px)}}
+@keyframes g-nudge{50%{transform:translateY(8px)}}
+@media (prefers-reduced-motion:reduce){body .g-hero *,body .g-hero h1,body .g-fx *{animation:none!important}}
+@media (max-width:640px){body .g-hero h1{font-size:clamp(52px,17vw,96px)}body .g-acts{flex-direction:column;align-items:stretch;width:min(320px,100%)}}
