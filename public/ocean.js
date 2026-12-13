@@ -251,6 +251,49 @@
       R(cx + Math.sin(T * 1.1 + y * 0.21) * y * 0.1 - w / 2, sea + y, w, 2, `rgba(${col},${(k * f * 0.8).toFixed(3)})`);
     }
   }
+  /* ---- constellations: real star positions (J2000: RA in hours, Dec in degrees, magnitude), turned into sky positions for the
+     place and moment on screen. Only drawn after the visitor taps the "i" button. [name, stars[[ra, dec, mag]], lines[[a, b]]] ---- */
+  const CONST = [
+    ['Orion', [[5.919, 7.407, 0.5], [5.242, -8.202, 0.1], [5.419, 6.350, 1.6], [5.533, -0.299, 2.2], [5.604, -1.202, 1.7], [5.679, -1.943, 1.8], [5.796, -9.670, 2.1], [5.585, 9.934, 3.4]], [[7, 0], [7, 2], [0, 5], [2, 3], [3, 4], [4, 5], [5, 6], [3, 1]]],
+    ['Taurus', [[4.599, 16.509, 0.9], [5.438, 28.608, 1.7], [5.627, 21.143, 3.0], [4.330, 15.628, 3.6], [4.477, 19.180, 3.5], [3.791, 24.105, 1.6]], [[2, 0], [0, 3], [3, 4], [4, 1]]],
+    ['Gemini', [[7.577, 31.888, 1.6], [7.755, 28.026, 1.1], [6.629, 16.399, 1.9], [6.732, 25.131, 2.9], [6.383, 22.514, 3.1], [6.248, 22.507, 3.3], [7.335, 21.982, 3.5]], [[0, 3], [3, 4], [4, 5], [1, 6], [6, 2]]],
+    ['Canis Major', [[6.752, -16.716, -1.5], [6.378, -17.956, 2.0], [6.977, -28.972, 1.5], [7.140, -26.393, 1.8], [7.402, -29.303, 2.4]], [[1, 0], [0, 3], [3, 4], [3, 2]]],
+    ['Leo', [[10.139, 11.967, 1.4], [10.333, 19.842, 2.1], [11.235, 20.524, 2.6], [11.818, 14.572, 2.1], [11.237, 15.430, 3.3], [10.122, 16.763, 3.5], [10.278, 23.417, 3.4], [9.764, 23.774, 3.0], [9.879, 26.007, 3.9]], [[0, 5], [5, 1], [1, 6], [6, 8], [8, 7], [0, 4], [4, 3], [3, 2], [2, 4], [2, 1]]],
+    ['Bootes', [[14.261, 19.182, -0.05], [14.750, 27.074, 2.4], [14.535, 38.308, 3.0], [15.258, 33.315, 3.5], [14.531, 30.371, 3.6]], [[0, 4], [4, 2], [2, 3], [3, 1], [1, 0]]],
+    ['Scorpius', [[16.490, -26.432, 1.0], [16.090, -19.805, 2.6], [16.006, -22.622, 2.3], [16.598, -28.216, 2.8], [16.836, -34.293, 2.3], [16.909, -42.362, 3.6], [17.203, -43.239, 3.3], [17.622, -42.998, 1.9], [17.560, -37.104, 1.6]], [[1, 2], [2, 0], [0, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8]]],
+    ['Lyra', [[18.616, 38.784, 0.0], [18.835, 33.363, 3.5], [18.982, 32.690, 3.2], [18.746, 37.605, 4.3], [18.908, 36.899, 4.2]], [[0, 3], [3, 4], [4, 2], [2, 1], [1, 3]]],
+    ['Cygnus', [[20.690, 45.280, 1.3], [20.370, 40.257, 2.2], [19.512, 27.960, 3.2], [20.770, 33.970, 2.5], [19.750, 45.131, 2.9]], [[0, 1], [1, 2], [4, 1], [1, 3]]],
+    ['Aquila', [[19.846, 8.868, 0.8], [19.922, 6.407, 3.7], [19.771, 10.613, 2.7]], [[2, 0], [0, 1]]],
+    ['Pegasus', [[23.079, 15.205, 2.5], [23.063, 28.083, 2.4], [0.220, 15.184, 2.8], [0.140, 29.091, 2.1]], [[0, 1], [1, 3], [3, 2], [2, 0]]],
+    ['Cassiopeia', [[0.153, 59.150, 2.3], [0.675, 56.537, 2.2], [0.945, 60.717, 2.5], [1.430, 60.235, 2.7], [1.907, 63.670, 3.4]], [[0, 1], [1, 2], [2, 3], [3, 4]]],
+    ['Big Dipper', [[11.062, 61.751, 1.8], [11.031, 56.382, 2.4], [11.897, 53.695, 2.4], [12.257, 57.033, 3.3], [12.900, 55.960, 1.8], [13.399, 54.925, 2.2], [13.792, 49.313, 1.9]], [[0, 1], [1, 2], [2, 3], [3, 0], [3, 4], [4, 5], [5, 6]]],
+    ['Southern Cross', [[12.443, -63.099, 0.8], [12.795, -59.689, 1.3], [12.519, -57.113, 1.6], [12.252, -58.749, 2.8]], [[0, 2], [1, 3]]],
+  ].map(([name, st, lines]) => ({ name, lines, st: st.map(([ra, dec, mag]) => ({ ra: ra * 15 * rad, dec: dec * rad, mag })) }));
+  let constOn = false, constNames = [];
+  function drawConstellations(sea, top, a, T) {
+    const d = clock.now() / 864e5 - 10957.5, room = Math.max(120, sea - top - 80), seen = [];
+    x.save(); x.lineCap = 'round';
+    for (const cn of CONST) {
+      const pts = cn.st.map((st) => {
+        const h = horizontal(d, st, here); if (h.alt < 3 || Math.abs(h.az) > 128) return null;
+        const az = here.lat < 0 ? -Math.sign(h.az) * (180 - Math.abs(h.az)) : h.az; /* same mirroring as the sun and moon */
+        return { x: (0.5 + az / 250) * W, y: sea - Math.min(1.2, h.alt / 75) * room, mag: st.mag };
+      });
+      let drawn = 0;
+      x.strokeStyle = `rgba(170,205,255,${(0.5 * a).toFixed(3)})`; x.lineWidth = 2; x.beginPath();
+      for (const [i, j] of cn.lines) { const p = pts[i], q = pts[j]; if (p && q && p.y < sea - 6 && q.y < sea - 6) { x.moveTo(p.x, p.y); x.lineTo(q.x, q.y); drawn++; } }
+      x.stroke();
+      if (!drawn) continue;
+      seen.push(cn.name);
+      for (const p of pts) {
+        if (!p || p.y > sea - 6) continue;
+        const sz = p.mag < 1 ? 10 : p.mag < 2.2 ? 8 : p.mag < 3.2 ? 6 : 4;
+        R(p.x - sz / 2, p.y - sz / 2, sz, sz, `rgba(235,244,255,${(0.95 * a).toFixed(3)})`);
+      }
+    }
+    x.restore();
+    constNames = seen;
+  }
   const CLOUDS = [[0.08, 0.02, 20], [0.56, 0.01, 12], [0.38, 0.34, 15], [-0.07, 0.4, 11], [0.86, 0.45, 14], [0.22, 0.15, 13], [0.72, 0.2, 18], [0.47, 0.5, 10], [0.94, 0.05, 16], [0.14, 0.52, 12], [0.64, 0.42, 17], [0.31, 0.04, 22], [0.78, 0.55, 11], [0.02, 0.24, 19]];
 
   function cloud(a, b, s) {
@@ -277,8 +320,10 @@
     const clear = 1 - cover() * 0.85, preview = Object.hasOwn(FORCED, forced);
     const starK = sm(-5, -16, sunAlt); /* stars fade in as the sky darkens */
     if (starK > 0.01) for (let i = 0; i < 110; i++) R(n(i + 200) * W, top + n(i + 320) * seaY * 0.85, i % 9 ? 2 : 4, i % 9 ? 2 : 4, `rgba(232,241,255,${((0.35 + 0.55 * Math.abs(Math.sin(T * 0.8 + i))) * clear * starK).toFixed(3)})`);
+    if (constOn && starK > 0.02) drawConstellations(sea, top, starK * clear, T);
     x.save(); x.globalAlpha = Math.max(0.15, 1 - Math.max(0, cover() - 0.5) * 1.6); /* heavy cloud hides sun and moon */
-    const ss = 100 * u, ms = 70 * u;
+    const bu = W < 600 ? 0.85 : u; /* the sun and moon stay big enough to see on a phone */
+    const ss = 100 * bu, ms = 70 * bu;
     sunX = moonX = null;
     if (preview) {
       if (when === 'night') { drawMoon(W * (W < 600 ? 0.06 : 0.83), W < 600 ? sea - 135 : top + 84, ms); moonX = W * (W < 600 ? 0.06 : 0.83) + ms / 2; }
@@ -361,6 +406,52 @@
     if (level === null) closeCard(); else buoys.style.top = level + 'px';
   }
   document.body.append(buoys, card);
+
+  /* ---- the "i" button + bubble for the constellations. Only offered at night, while the sky is on screen. ---- */
+  const css = document.createElement('style');
+  css.textContent = `.sky-i{position:fixed;left:14px;z-index:6;width:34px;height:34px;border-radius:50%;border:2px solid rgba(207,238,255,.6);background:rgba(8,28,48,.85);color:#cfeeff;font:italic 700 18px/1 Georgia,serif;cursor:pointer;padding:0;box-shadow:0 3px 10px rgba(0,0,0,.35)}
+.sky-i[hidden],.sky-info[hidden]{display:none}.sky-i:hover,.sky-i[aria-expanded=true]{background:#1d4f7a}.sky-i:focus-visible,.sky-info button:focus-visible{outline:2px solid #ffd166;outline-offset:2px}
+.sky-info{position:fixed;left:14px;z-index:6;width:min(300px,calc(100vw - 28px));overflow:auto;padding:12px 14px 12px;background:rgba(8,28,48,.92);border:2px solid rgba(207,238,255,.35);border-radius:16px;color:#e8f4ff;font:.82rem/1.45 system-ui,sans-serif;box-shadow:0 8px 22px rgba(0,0,0,.4)}
+.sky-info h3{margin:0 28px 6px 0;font:600 1rem "Pixelify Sans",system-ui,sans-serif;color:#ffd166}.sky-info p{margin:0 0 8px}.sky-info b{color:#cfeeff}
+.sky-lapse{display:block;margin:2px 0 8px;padding:6px 12px;border-radius:999px;border:2px solid rgba(207,238,255,.5);background:rgba(255,255,255,.1);color:#e8f4ff;font:600 .8rem system-ui,sans-serif;cursor:pointer}.sky-lapse:hover,.sky-lapse[aria-pressed=true]{background:#1d4f7a}.sky-lapse:focus-visible{outline:2px solid #ffd166;outline-offset:2px}.sky-note{margin:0}
+.sky-x{position:absolute;top:8px;right:8px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;font:600 16px/1 system-ui;cursor:pointer;padding:0}.sky-x:hover{background:rgba(255,255,255,.25)}`;
+  document.head.append(css);
+  const iBtn = el('button', 'sky-i', 'i'), info = el('div', 'sky-info');
+  iBtn.type = 'button'; iBtn.hidden = true; iBtn.setAttribute('aria-label', 'What are these stars? Show constellations'); iBtn.setAttribute('aria-expanded', 'false'); iBtn.setAttribute('aria-controls', 'sky-info');
+  info.id = 'sky-info'; info.hidden = true; info.setAttribute('role', 'region'); info.setAttribute('aria-label', 'About the night sky');
+  const xBtn = el('button', 'sky-x', '\u00d7'); xBtn.type = 'button'; xBtn.setAttribute('aria-label', 'Close and hide the constellations');
+  const infoNow = el('p'), infoWhy = el('p');
+  const lapseBtn = el('button', 'sky-lapse', 'Watch the sky turn'); lapseBtn.type = 'button'; lapseBtn.setAttribute('aria-pressed', 'false');
+  infoWhy.innerHTML = 'The lines join real stars into <b>constellations</b>, patterns people have drawn for thousands of years. The stars in each one are really very far apart. They rise and set because <b>Earth spins</b> (15\u00b0 every hour), and the whole sky also slides about 1\u00b0 a night as Earth orbits the Sun, which is why winter and summer skies look different.';
+  info.append(el('h3', '', 'Tonight\u2019s sky'), xBtn, infoNow, infoWhy, lapseBtn, el('p', 'sky-note', 'This view looks toward the equator, so some northern or southern constellations sit off the edge of the screen.'));
+  document.body.append(iBtn, info);
+  /* "Watch the sky turn": runs the clock fast so Earth's spin visibly carries the stars (and the Moon) across the sky,
+     then puts the real time back exactly where it would have been */
+  let lapse = null;
+  function setLapse(on) {
+    if (on && !lapse) { lapse = { wall: Date.now(), t: clock.now(), speed: clock.speed, paused: clock.paused }; clock.play(); clock.setSpeed(2400); }
+    else if (!on && lapse) { clock.setSpeed(lapse.speed); clock.set(lapse.t + (lapse.paused ? 0 : (Date.now() - lapse.wall) * lapse.speed)); if (lapse.paused) clock.pause(); lapse = null; }
+    lapseBtn.setAttribute('aria-pressed', String(!!lapse)); lapseBtn.textContent = lapse ? 'Back to real time' : 'Watch the sky turn';
+  }
+  lapseBtn.onclick = () => setLapse(!lapse);
+  function setConst(on) {
+    if (!on) setLapse(false);
+    constOn = on; info.hidden = !on; iBtn.setAttribute('aria-expanded', String(on));
+    if (!on) constNames = [];
+  }
+  iBtn.onclick = () => setConst(!constOn);
+  xBtn.onclick = () => { setConst(false); iBtn.focus(); };
+  let shownNames = '';
+  function skyUI(show, sea) {
+    iBtn.hidden = !show;
+    if (!show) { if (constOn) setConst(false); return; }
+    iBtn.style.top = Math.max(64, sea - 52) + 'px';
+    info.style.bottom = Math.max(8, innerHeight - (sea - 60)) + 'px'; info.style.maxHeight = Math.max(140, sea - 76) + 'px';
+    if (constOn) {
+      const t = constNames.length ? '<b>Above the horizon now:</b> ' + constNames.join(', ') + '.' : 'No named constellation is on screen right now.';
+      if (t !== shownNames) { shownNames = t; infoNow.innerHTML = t; }
+    }
+  }
   /* Open-Meteo asks for a credit link wherever its data is shown */
   const credit = el('a', 'sky-credit', 'Weather data by Open-Meteo.com');
   credit.href = 'https://open-meteo.com/'; credit.target = '_blank'; credit.rel = 'noopener noreferrer';
@@ -383,7 +474,7 @@
   }
   setInterval(() => { if (!document.hidden) loadSky(); }, 15 * 60 * 1000);
   addEventListener('sea:events', (e) => { events = Array.isArray(e.detail) ? e.detail : []; renderBuoys(); });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCard(true); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeCard(true); if (constOn) { setConst(false); iBtn.focus(); } } });
   addEventListener('pointerdown', (e) => { if (!card.contains(e.target) && !(openBtn && openBtn.contains(e.target))) closeCard(); });
   let wasNarrow = innerWidth < 700;
   addEventListener('resize', () => { closeCard(); if (wasNarrow !== innerWidth < 700) { wasNarrow = !wasNarrow; renderBuoys(); } });
@@ -398,6 +489,7 @@
     placeBuoys(level);
     const sea = level === null ? -60 : level - scrollY; /* follows the real scroll, so it stays glued to the text */
     document.body.classList.toggle('at-surface', sea > 70);
+    skyUI(sea > 70 && sm(-5, -16, sunAlt) > 0.3, sea); /* the i only exists at night, with the sky in view */
     if (sea > -12) surface(sea, T);
     x.save();
     x.beginPath(); x.moveTo(0, wave(0, sea, T));
