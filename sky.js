@@ -1,7 +1,12 @@
-/* GET /api/sky: the visitor's approximate position (from their IP) and the live weather there.
-   The IP goes to ipwho.is for the lookup; it is never stored, logged or sent back to the page.
+/* GET /api/sky: a position, the live weather there, and its time zone.
+   With no query it uses the visitor's approximate position (from their IP). The page can also ask about somewhere else:
+     ?lat=35.68&lon=139.69     a position
+     ?place=Tokyo              a place name (Open-Meteo geocoding)
+     ?ip=203.0.113.9           the position of another IP address
+   The visitor's own IP goes to ipwho.is for the lookup; it is never stored, logged or sent back to the page.
    Weather data by Open-Meteo.com (CC BY 4.0, free for non-commercial sites). */
-const places = new Map(), weather = new Map(); /* in memory only */
+const net = require('net');
+const places = new Map(), weather = new Map(), names = new Map(); /* in memory only */
 
 async function cached(map, key, ms, load) {
   const hit = map.get(key);
@@ -16,21 +21,45 @@ const json = async (url) => {
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 };
+const num = (v, max) => { const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN; return Number.isFinite(n) && Math.abs(n) <= max ? n : null; };
 
 module.exports = async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
-    const ip = req.ip;
-    const place = await cached(places, ip, 12 * 36e5, async () => {
-      const p = await json('https://ipwho.is/' + encodeURIComponent(ip) + '?fields=success,latitude,longitude');
-      if (!p.success || !Number.isFinite(p.latitude) || !Number.isFinite(p.longitude)) throw new Error('no location');
-      return { lat: Math.round(p.latitude * 10) / 10, lon: Math.round(p.longitude * 10) / 10 };
-    });
-    const now = await cached(weather, place.lat + ',' + place.lon, 15 * 6e4, async () => {
-      const w = await json(`https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}&current=cloud_cover,weather_code`);
-      return { cloud: w.current.cloud_cover, code: w.current.weather_code };
+    const q = req.query || {};
+    let lat = num(q.lat, 90), lon = num(q.lon, 180), name, tz;
+    if (lat === null || lon === null) {
+      lat = lon = null;
+      const place = typeof q.place === 'string' ? q.place.trim().slice(0, 100) : '';
+      if (place) {
+        const g = await cached(names, place.toLowerCase(), 24 * 36e5, async () => {
+          const r = await json('https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=' + encodeURIComponent(place));
+          const f = r.results && r.results[0];
+          if (!f) throw new Error('unknown place');
+          return { lat: f.latitude, lon: f.longitude, tz: f.timezone, name: [f.name, f.admin1, f.country].filter(Boolean).join(', ') };
+        });
+        ({ lat, lon, tz, name } = g);
+      } else {
+        const asked = typeof q.ip === 'string' && net.isIP(q.ip.trim()) ? q.ip.trim() : null;
+        const ip = asked || req.ip;
+        const p = await cached(places, ip, 12 * 36e5, async () => {
+          const r = await json('https://ipwho.is/' + encodeURIComponent(ip) + '?fields=success,latitude,longitude');
+          if (!r.success || !Number.isFinite(r.latitude) || !Number.isFinite(r.longitude)) throw new Error('no location');
+          return { lat: Math.round(r.latitude * 10) / 10, lon: Math.round(r.longitude * 10) / 10 };
+        });
+        ({ lat, lon } = p);
+      }
+    }
+    const rlat = Math.round(lat * 10) / 10, rlon = Math.round(lon * 10) / 10;
+    const now = await cached(weather, rlat + ',' + rlon, 15 * 6e4, async () => {
+      const w = await json(`https://api.open-meteo.com/v1/forecast?latitude=${rlat}&longitude=${rlon}&current=cloud_cover,weather_code&timezone=auto`);
+      return { cloud: w.current.cloud_cover, code: w.current.weather_code, tz: w.timezone };
     }).catch(() => null); /* no weather still leaves a correct sun and moon */
-    res.json({ ...place, weather: now });
+    res.json({
+      lat: name ? Math.round(lat * 100) / 100 : rlat, lon: name ? Math.round(lon * 100) / 100 : rlon,
+      ...(name ? { name } : {}), tz: (now && now.tz) || tz,
+      weather: now && { cloud: now.cloud, code: now.code },
+    });
   } catch (e) {
     res.json({}); /* the page falls back to the visitor's time zone */
   }
