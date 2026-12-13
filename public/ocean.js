@@ -72,28 +72,111 @@
   const SHADE = [[1,5,4,1],[5,4,2,1],[8,5,4,1],[13,4,3,1]];
   /* ---- the real sky: sun and moon are calculated for the visitor's position and the current time; weather comes from /api/sky.
      Preview with ?sky=dawn|day|sunset|night and ?weather=clear|cloudy|rain|snow|fog ---- */
-  const SKIES = {
-    dawn: { sky: ['#8fb3e0', '#f3c3c9', '#ffe6c4'], cloud: ['#fff1ee', '#ecc9d2'], water: [46, 112, 158] },
-    day: { sky: ['#81cbe8', '#a8dcef', '#f1f9ff'], cloud: ['#eef8fc', '#cfe4ec'], water: [40, 128, 174] },
-    sunset: { sky: ['#2c2a63', '#b25578', '#ffab66'], cloud: ['#e9909a', '#a95c86'], water: [52, 74, 124] },
-    night: { sky: ['#040920', '#0d1a40', '#263d6b'], cloud: ['#2c3d66', '#1f2e52'], water: [18, 58, 98] },
-  };
-  const query = new URLSearchParams(location.search), forced = query.get('sky');
+  /* ---- smooth sky: colours are blended continuously by the sun's height above the horizon, so sunset slides
+     through dusk into darkness (and back out through dawn) instead of snapping between presets.
+     K(sun altitude in degrees, sky gradient top/middle/horizon, cloud light/shade, water rgb) ---- */
+  const hexRGB = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const mixC = (a, b, t) => a.map((v, i) => lerp(v, b[i], t));
+  const K = (alt, sky, cloud, water) => ({ alt, sky: sky.map(hexRGB), cloud: cloud.map(hexRGB), water });
+  const NIGHT = K(-18, ['#040920', '#0d1a40', '#263d6b'], ['#2c3d66', '#1f2e52'], [18, 58, 98]);
+  const DAY = K(16, ['#81cbe8', '#a8dcef', '#f1f9ff'], ['#eef8fc', '#cfe4ec'], [40, 128, 174]);
+  const EVENING = [NIGHT,
+    K(-10, ['#0a1236', '#2a2a66', '#6a4580'], ['#3a3a68', '#2a2a52'], [28, 62, 106]),
+    K(-4, ['#1c2158', '#7b4573', '#e8796f'], ['#c0707f', '#7e4a78'], [42, 68, 116]),
+    K(0, ['#2c2a63', '#b25578', '#ffab66'], ['#e9909a', '#a95c86'], [52, 74, 124]),
+    K(6, ['#4a68ad', '#df94a0', '#ffc994'], ['#f6c9c4', '#d09aae'], [46, 102, 150]), DAY];
+  const MORNING = [NIGHT,
+    K(-10, ['#0d1a45', '#2f3270', '#6a5290'], ['#3a4070', '#2c3258'], [28, 64, 108]),
+    K(-4, ['#34457f', '#9a76a0', '#f0a58f'], ['#e6a9a8', '#a97c9a'], [40, 86, 138]),
+    K(0, ['#8fb3e0', '#f3c3c9', '#ffe6c4'], ['#fff1ee', '#ecc9d2'], [46, 112, 158]),
+    K(6, ['#86bfe6', '#c4dff0', '#fff0d8'], ['#fbf4f0', '#e2d6dc'], [44, 122, 168]), DAY];
+  function palette(alt, morning) {
+    const T = morning ? MORNING : EVENING;
+    if (alt <= T[0].alt) return T[0];
+    if (alt >= T[T.length - 1].alt) return T[T.length - 1];
+    let i = 1; while (alt > T[i].alt) i++;
+    const a = T[i - 1], b = T[i], t = (alt - a.alt) / (b.alt - a.alt);
+    return { sky: a.sky.map((c, j) => mixC(c, b.sky[j], t)), cloud: a.cloud.map((c, j) => mixC(c, b.cloud[j], t)), water: mixC(a.water, b.water, t) };
+  }
+  const rgbStr = (c) => `rgb(${c.map(Math.round)})`;
+  let pal = palette(30, false), sunAlt = 30, sunX = null, moonX = null;
+  /* ?sky=dawn|day|sunset|night freezes the picture at one look: [sun altitude, morning?] */
+  const FORCED = { dawn: [0, true], day: [30, false], sunset: [0, false], night: [-30, false] };
+
+  /* ---- parameters. Any of these can go in the page URL (or in window.SKY_DEFAULTS, which the URL overrides):
+     ?lat=35.68&lon=139.69        a position
+     ?place=Tokyo                 a place name (looked up by /api/sky)
+     ?ip=203.0.113.9              the position of an IP address (looked up by /api/sky)
+     ?time=2026-06-21T20:30       a moment. Without a zone it is the local time at the place; ISO with Z or +hh:mm,
+                                  a bare 18:30 (today, at the place) and epoch seconds/milliseconds also work
+     ?speed=600                   how fast the clock runs (1 = real time, 0 = frozen), e.g. 600 = ten minutes per second
+     ?weather=clear|cloudy|rain|snow|fog,  ?sky=dawn|day|sunset|night   ---- */
+  const query = new URLSearchParams(location.search), DEF = window.SKY_DEFAULTS || {};
+  const param = (k) => { const v = query.get(k); return v !== null && v !== '' ? v : DEF[k] != null ? String(DEF[k]) : null; };
+  const forced = param('sky');
   const year = new Date().getFullYear();
   /* until /api/sky answers (or if it can't), guess the longitude from the time zone */
-  let here = { lat: 40.4, lon: -Math.max(new Date(year, 0, 1).getTimezoneOffset(), new Date(year, 6, 1).getTimezoneOffset()) / 4 };
+  let here = { lat: 40.4, lon: -Math.max(new Date(year, 0, 1).getTimezoneOffset(), new Date(year, 6, 1).getTimezoneOffset()) / 4, tz: null };
+  const inRange = (v, lim) => v !== null && Number.isFinite(+v) && Math.abs(+v) <= lim;
+  const explicit = inRange(param('lat'), 90) && inRange(param('lon'), 180);
+  if (explicit) here = { lat: +param('lat'), lon: +param('lon'), tz: param('tz') };
   const PREVIEW = { clear: { cloud: 0, code: 0 }, cloudy: { cloud: 100, code: 3 }, rain: { cloud: 90, code: 63 }, snow: { cloud: 90, code: 73 }, fog: { cloud: 100, code: 45 } };
-  const fake = Object.hasOwn(PREVIEW, query.get('weather')) ? PREVIEW[query.get('weather')] : null;
+  let fake = Object.hasOwn(PREVIEW, param('weather')) ? PREVIEW[param('weather')] : null;
   let weather = fake, live = false;
+
+  /* ---- the clock: real time unless ?time= / ?speed= / SkyClock say otherwise. It is read from Date.now() every frame, so
+     the sun keeps moving while the page stays open, even after a background tab wakes up. ---- */
+  function zoneOffset(ms) { /* ms the place's clock is ahead of UTC at that instant */
+    if (here.tz) try {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: here.tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(ms).map((q) => [q.type, q.value]));
+      return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+    } catch (e) { /* unknown zone name: fall through to the longitude */ }
+    return Math.round(here.lon / 15 * 36e5);
+  }
+  const fromLocal = (localMs) => { const g = localMs - zoneOffset(localMs); return localMs - zoneOffset(g); };
+  const clock = {
+    anchor: Date.now(), wall: Date.now(), speed: 1, paused: false, loop: null,
+    now() {
+      let t = this.paused ? this.anchor : this.anchor + (Date.now() - this.wall) * this.speed;
+      if (this.loop) t = this.loop.from + ((((t - this.loop.from) % this.loop.span) + this.loop.span) % this.loop.span);
+      return t;
+    },
+    set(ms) { this.anchor = ms; this.wall = Date.now(); },
+    setSpeed(v) { const t = this.now(); this.anchor = t; this.wall = Date.now(); this.speed = v; },
+    pause() { this.anchor = this.now(); this.paused = true; },
+    play() { this.wall = Date.now(); this.paused = false; },
+  };
+  const speedP = +param('speed');
+  if (param('speed') !== null && Number.isFinite(speedP)) clock.speed = Math.max(0, Math.min(speedP, 2e5));
+  /* a ?time= that is local to the place has to be re-worked once we learn the real time zone */
+  let timeSpec = null, specUtc = 0;
+  function resolveTime(spec) { /* -> UTC ms, or null */
+    const s = spec.trim();
+    if (/^\d{9,13}$/.test(s)) return { utc: s.length <= 10 ? +s * 1000 : +s };
+    let m = /^(\d{1,2}):(\d{2})$/.exec(s);
+    if (m) return { local: () => { const d = new Date(Date.now() + zoneOffset(Date.now())); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), +m[1], +m[2]); } };
+    if (/(Z|[+-]\d\d:?\d\d)$/i.test(s) && !isNaN(Date.parse(s))) return { utc: Date.parse(s) };
+    const loc = Date.parse(s.replace(' ', 'T') + 'Z'); /* read as if UTC, then it is the place's wall clock */
+    return isNaN(loc) ? null : { local: () => loc };
+  }
+  function applyZone() {
+    if (!timeSpec || !timeSpec.local) return;
+    const u = fromLocal(timeSpec.local()); clock.anchor += u - specUtc; specUtc = u;
+  }
+  if (param('time')) {
+    timeSpec = resolveTime(param('time'));
+    if (timeSpec) { specUtc = timeSpec.local ? fromLocal(timeSpec.local()) : timeSpec.utc; clock.set(specUtc); }
+  }
 
   /* standard low-precision astronomy formulas, as used by the SunCalc library */
   const rad = Math.PI / 180, tilt = 23.4397 * rad;
   const equatorial = (l, b) => ({ ra: Math.atan2(Math.sin(l) * Math.cos(tilt) - Math.tan(b) * Math.sin(tilt), Math.cos(l)), dec: Math.asin(Math.sin(b) * Math.cos(tilt) + Math.cos(b) * Math.sin(tilt) * Math.sin(l)) });
-  function horizontal(d, c) { /* az: 0 = south, positive = west */
-    const H = rad * (280.16 + 360.9856235 * d) + here.lon * rad - c.ra, phi = here.lat * rad;
+  function horizontal(d, c, loc) { /* az: 0 = south, positive = west */
+    const H = rad * (280.16 + 360.9856235 * d) + loc.lon * rad - c.ra, phi = loc.lat * rad;
     return { az: Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(c.dec) * Math.cos(phi)) / rad, alt: Math.asin(Math.sin(phi) * Math.sin(c.dec) + Math.cos(phi) * Math.cos(c.dec) * Math.cos(H)) / rad };
   }
-  function astronomy(time) {
+  function astronomy(time, loc = here) {
     const d = time / 864e5 - 10957.5;
     const M = rad * (357.5291 + 0.98560028 * d), L = M + rad * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 102.9372) + Math.PI;
     const sun = equatorial(L, 0);
@@ -103,13 +186,17 @@
     const sep = Math.acos(Math.sin(sun.dec) * Math.sin(moon.dec) + Math.cos(sun.dec) * Math.cos(moon.dec) * Math.cos(sun.ra - moon.ra));
     const inc = Math.atan2(far * Math.sin(sep), near - far * Math.cos(sep));
     const side = Math.atan2(Math.cos(sun.dec) * Math.sin(sun.ra - moon.ra), Math.sin(sun.dec) * Math.cos(moon.dec) - Math.cos(sun.dec) * Math.sin(moon.dec) * Math.cos(sun.ra - moon.ra));
-    return { sun: horizontal(d, sun), moon: { ...horizontal(d, moon), lit: (1 + Math.cos(inc)) / 2, waxing: side < 0 } };
+    return { sun: horizontal(d, sun, loc), moon: { ...horizontal(d, moon, loc), lit: (1 + Math.cos(inc)) / 2, waxing: side < 0 } };
   }
-  let astro = null, astroAt = 0, when = 'day';
-  function update() {
-    if (!astro || Date.now() - astroAt > 30000) { astro = astronomy(Date.now()); astroAt = Date.now(); }
-    const { alt, az } = astro.sun;
-    when = Object.hasOwn(SKIES, forced) ? forced : alt > 6 ? 'day' : alt < -6 ? 'night' : az < 0 ? 'dawn' : 'sunset';
+  let astro = astronomy(clock.now()), when = 'day', dark = 0;
+  function update() { /* every frame: the maths is a few dozen operations, and this is what makes the sun visibly creep */
+    astro = astronomy(clock.now());
+    const f = Object.hasOwn(FORCED, forced) ? FORCED[forced] : null;
+    sunAlt = f ? f[0] : astro.sun.alt;
+    const morning = f ? f[1] : astro.sun.az < 0;
+    pal = palette(sunAlt, morning);
+    dark = sm(2, -12, sunAlt); /* 0 in daylight, 1 once it is properly dark */
+    when = f ? forced : sunAlt > 6 ? 'day' : sunAlt < -6 ? 'night' : morning ? 'dawn' : 'sunset';
   }
   const code = () => (weather ? weather.code : 0);
   const raining = () => (code() >= 51 && code() <= 67) || (code() >= 80 && code() <= 82) || code() >= 95;
@@ -126,28 +213,48 @@
     return [x0, sea - Math.min(1, body.alt / 75) * room - size / 2];
   }
   function drawSun(sx, sy, s) {
-    const low = astro.sun.alt < 10, c = low ? '255,150,90' : '255,223,133';
+    const t = sm(2, 14, sunAlt), c = mixC([255, 150, 90], [255, 223, 133], t).map(Math.round).join(',');
     const halo = x.createRadialGradient(sx + s / 2, sy + s / 2, s / 3, sx + s / 2, sy + s / 2, s * 2);
     halo.addColorStop(0, `rgba(${c},.6)`); halo.addColorStop(1, `rgba(${c},0)`);
     R(sx - s * 1.5, sy - s * 1.5, s * 4, s * 4, halo);
-    R(sx, sy, s, s, low ? '#ff9a5c' : '#ffdf85'); R(sx - s * 0.07, sy + s * 0.12, s * 1.14, s * 0.76, low ? '#ffb473' : '#ffeaa7');
+    R(sx, sy, s, s, rgbStr(mixC([255, 154, 92], [255, 223, 133], t))); R(sx - s * 0.07, sy + s * 0.12, s * 1.14, s * 0.76, rgbStr(mixC([255, 180, 115], [255, 234, 167], t)));
   }
-  function drawMoon(mx, my, size) { /* real phase, drawn as blocks */
-    const N = 10, c = size / N, { lit, waxing } = astro.moon;
+  function drawMoon(mx, my, size) { /* real phase, drawn as blocks; creamy and bright in the dark, pale in daylight */
+    const N = 10, c = size / N, { lit, waxing } = astro.moon, lc = rgbStr(mixC([255, 255, 255], [244, 241, 208], dark)), la = lerp(0.85, 1, dark);
+    x.save(); x.globalAlpha *= la;
     for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
       const u = ((i + 0.5) / N) * 2 - 1, v = ((j + 0.5) / N) * 2 - 1;
       if (u * u + v * v > 1.04) continue;
       const side = (waxing ? u : -u) * (here.lat < 0 ? -1 : 1);
       const bright = side >= (1 - 2 * lit) * Math.sqrt(Math.max(0, 1 - v * v));
-      if (bright) R(mx + i * c, my + j * c, c + 0.6, c + 0.6, when === 'night' ? '#f4f1d0' : 'rgba(255,255,255,.85)');
-      else if (when === 'night') R(mx + i * c, my + j * c, c + 0.6, c + 0.6, 'rgba(160,180,220,.14)');
+      if (bright) R(mx + i * c, my + j * c, c + 0.6, c + 0.6, lc);
+      else if (dark > 0.02) R(mx + i * c, my + j * c, c + 0.6, c + 0.6, `rgba(160,180,220,${(0.14 * dark).toFixed(3)})`);
+    }
+    x.restore();
+  }
+  /* warm glow that spreads along the horizon around the setting / rising sun */
+  function horizonGlow(gx, sea) {
+    const g = sm(-14, -2, sunAlt) * (1 - sm(2, 14, sunAlt)); if (g < 0.01) return;
+    const r = Math.max(W * 0.65, 420);
+    x.save(); x.translate(gx, sea + 6); x.scale(1, 0.62);
+    const gg = x.createRadialGradient(0, 0, 0, 0, 0, r);
+    gg.addColorStop(0, `rgba(255,150,90,${(0.6 * g).toFixed(3)})`); gg.addColorStop(0.45, `rgba(235,95,120,${(0.25 * g).toFixed(3)})`); gg.addColorStop(1, 'rgba(255,120,100,0)');
+    x.fillStyle = gg; x.fillRect(-r, -r, r * 2, r * 2); x.restore();
+  }
+  /* glittering path of the sun / moon across the water (called while clipped to the sea) */
+  function glints(cx, sea, T, col, k) {
+    if (cx === null || k < 0.02) return;
+    const len = Math.min(H * 0.4, H - sea);
+    for (let y = 8; y < len; y += 5) {
+      const f = 1 - y / len, w = (10 + y * 0.5) * (0.35 + 0.65 * Math.abs(Math.sin(T * 1.7 + y * 0.9)));
+      R(cx + Math.sin(T * 1.1 + y * 0.21) * y * 0.1 - w / 2, sea + y, w, 2, `rgba(${col},${(k * f * 0.8).toFixed(3)})`);
     }
   }
   const CLOUDS = [[0.08, 0.02, 20], [0.56, 0.01, 12], [0.38, 0.34, 15], [-0.07, 0.4, 11], [0.86, 0.45, 14], [0.22, 0.15, 13], [0.72, 0.2, 18], [0.47, 0.5, 10], [0.94, 0.05, 16], [0.14, 0.52, 12], [0.64, 0.42, 17], [0.31, 0.04, 22], [0.78, 0.55, 11], [0.02, 0.24, 19]];
 
   function cloud(a, b, s) {
-    for (const [i, j, w, h] of PUFF) R(Math.round(a + i * s), Math.round(b + j * s), w * s, h * s, SKIES[when].cloud[0]);
-    for (const [i, j, w, h] of SHADE) R(a + i * s, b + j * s, w * s, h * s, SKIES[when].cloud[1]);
+    for (const [i, j, w, h] of PUFF) R(Math.round(a + i * s), Math.round(b + j * s), w * s, h * s, rgbStr(pal.cloud[0]));
+    for (const [i, j, w, h] of SHADE) R(a + i * s, b + j * s, w * s, h * s, rgbStr(pal.cloud[1]));
   }
   function boat(a, b, s) {
     x.save(); x.translate(Math.round(a), Math.round(b)); x.scale(s, s);
@@ -162,20 +269,26 @@
   }
   const wave = (a, sea, T) => sea + Math.sin(a * 0.011 + T * 0.7) * 4 + Math.sin(a * 0.024 - T * 0.3) * 3;
   function surface(sea, T) {
-    const g = x.createLinearGradient(0, sea - H * 0.75, 0, sea), [hi, mid, low] = SKIES[when].sky;
+    const g = x.createLinearGradient(0, sea - H * 0.75, 0, sea), [hi, mid, low] = pal.sky.map(rgbStr);
     g.addColorStop(0, hi); g.addColorStop(0.6, mid); g.addColorStop(1, low);
     R(0, 0, W, sea + 8, g);
     const top = sea - seaY, u = Math.max(0.5, Math.min(1.15, W / 1300)); /* top = where the page's first pixel is now */
-    const clear = 1 - cover() * 0.85, preview = Object.hasOwn(SKIES, forced);
-    if (when === 'night') for (let i = 0; i < 110; i++) R(n(i + 200) * W, top + n(i + 320) * seaY * 0.85, i % 9 ? 2 : 4, i % 9 ? 2 : 4, `rgba(232,241,255,${(0.35 + 0.55 * Math.abs(Math.sin(T * 0.8 + i))) * clear})`);
+    const clear = 1 - cover() * 0.85, preview = Object.hasOwn(FORCED, forced);
+    const starK = sm(-5, -16, sunAlt); /* stars fade in as the sky darkens */
+    if (starK > 0.01) for (let i = 0; i < 110; i++) R(n(i + 200) * W, top + n(i + 320) * seaY * 0.85, i % 9 ? 2 : 4, i % 9 ? 2 : 4, `rgba(232,241,255,${((0.35 + 0.55 * Math.abs(Math.sin(T * 0.8 + i))) * clear * starK).toFixed(3)})`);
     x.save(); x.globalAlpha = Math.max(0.15, 1 - Math.max(0, cover() - 0.5) * 1.6); /* heavy cloud hides sun and moon */
     const ss = 100 * u, ms = 70 * u;
+    sunX = moonX = null;
     if (preview) {
-      if (when === 'night') drawMoon(W * (W < 600 ? 0.06 : 0.83), W < 600 ? sea - 135 : top + 84, ms);
-      else drawSun(W * (when === 'dawn' ? 0.06 : 0.82), when === 'day' ? (W < 600 ? sea - 135 : top + 62) : sea - ss * 0.75, ss);
+      if (when === 'night') { drawMoon(W * (W < 600 ? 0.06 : 0.83), W < 600 ? sea - 135 : top + 84, ms); moonX = W * (W < 600 ? 0.06 : 0.83) + ms / 2; }
+      else {
+        const px = W * (when === 'dawn' ? 0.06 : 0.82), py = when === 'day' ? (W < 600 ? sea - 135 : top + 62) : sea - ss * 0.75;
+        horizonGlow(px + ss / 2, sea); drawSun(px, py, ss); sunX = px + ss / 2;
+      }
     } else {
-      if (astro.moon.alt > 0) drawMoon(...place(astro.moon, sea, top, ms), ms);
-      if (astro.sun.alt > -1) drawSun(...place(astro.sun, sea, top, ss), ss);
+      /* bodies keep going below the horizon so they sink into the water (the sea is painted over them) */
+      if (astro.moon.alt > -9) { const [mx, my] = place(astro.moon, sea, top, ms); drawMoon(mx, my, ms); moonX = mx + ms / 2; }
+      if (astro.sun.alt > -14) { const [sx, sy] = place(astro.sun, sea, top, ss); horizonGlow(sx + ss / 2, sea); drawSun(sx, sy, ss); sunX = sx + ss / 2; }
     }
     x.restore();
     const grey = Math.max(0, cover() - 0.55) * 1.5 + (raining() ? 0.2 : 0);
@@ -252,9 +365,16 @@
   credit.href = 'https://open-meteo.com/'; credit.target = '_blank'; credit.rel = 'noopener noreferrer';
   const creditBox = el('div', 'sky-credit-box'); creditBox.append(credit); creditBox.hidden = true; document.body.append(creditBox);
   async function loadSky() {
+    /* the server turns ?place= / ?ip= into a position, and returns the weather and time zone for wherever we are */
+    const ask = new URLSearchParams();
+    if (explicit) { ask.set('lat', here.lat); ask.set('lon', here.lon); } else for (const k of ['place', 'ip']) if (param(k)) ask.set(k, param(k));
+    if (explicit && fake) return; /* nothing the server could add */
     try {
-      const d = await (await fetch('/api/sky', { headers: { Accept: 'application/json' } })).json();
-      if (Number.isFinite(d.lat) && Number.isFinite(d.lon)) { here = { lat: d.lat, lon: d.lon }; astro = null; }
+      const d = await (await fetch('/api/sky' + (String(ask) ? '?' + ask : ''), { headers: { Accept: 'application/json' } })).json();
+      const moved = !explicit && Number.isFinite(d.lat) && Number.isFinite(d.lon);
+      if (moved) here = { lat: d.lat, lon: d.lon, tz: here.tz };
+      if (typeof d.tz === 'string') here.tz = d.tz;
+      if (moved || d.tz) applyZone();
       if (!fake && d.weather && Number.isFinite(d.weather.cloud)) { weather = d.weather; live = true; }
       draw(last);
     } catch (e) { /* static hosting or offline: time zone guess, no weather */ }
@@ -285,8 +405,11 @@
     const span = Math.max(H, document.documentElement.scrollHeight - seaY);
     for (let y = Math.max(0, Math.floor(sea) - 8); y < H; y += 6) {
       const m = Math.max(0, Math.min(1, (y - sea) / span));
-      R(0, y, W, 7, `rgb(${SKIES[when].water.map((v, i) => Math.round(v + ([5, 10, 20][i] - v) * m))})`);
+      R(0, y, W, 7, `rgb(${pal.water.map((v, i) => Math.round(v + ([5, 10, 20][i] - v) * m))})`);
     }
+    const clr = 1 - Math.min(1, Math.max(0, cover() - 0.3) * 1.4);
+    glints(sunX, sea, T, mixC([255, 170, 100], [255, 238, 190], sm(2, 20, sunAlt)).map(Math.round).join(','), sm(-3, 2, sunAlt) * (1 - sm(25, 50, sunAlt)) * clr);
+    if (astro.moon.alt > 0) glints(moonX, sea, T, '225,232,255', sm(0, 5, astro.moon.alt) * dark * (0.3 + 0.7 * astro.moon.lit) * clr);
     if (k < 0.4) { x.globalAlpha = 0.12 * (1 - k / 0.4); for (let i = 0; i < 6; i++) for (let y = 0; y < H * 0.6; y += 6) R(n(i + 60) * W + y * 0.35 + Math.sin(T / 1.5 + i) * 10, Math.max(0, sea) + y, 16, 6, '#cff6ff'); x.globalAlpha = 1; }
     for (let i = 0; i < 90; i++) R(n(i) * W, wrap(n(i + 3) * H + T * (3 + n(i) * 8) - depth * 0.35, H), 2, 2, '#bee0f840');
     for (let i = 0; i < (W < 600 ? 12 : 24); i++) {
@@ -301,11 +424,25 @@
     meter.textContent = Math.max(0, Math.round((depth - seaY) / 2)) + ' m';
   }
   function size() { W = innerWidth; H = innerHeight; c.width = W / 2; c.height = H / 2; x.setTransform(0.5, 0, 0, 0.5, 0, 0); draw(last); }
+  /* handle for the demo page (and the console): window.SkyClock */
+  window.SkyClock = {
+    get time() { return clock.now(); },
+    get location() { return { ...here }; },
+    get speed() { return clock.speed; },
+    get paused() { return clock.paused; },
+    set: (ms) => clock.set(ms), setSpeed: (v) => clock.setSpeed(v), play: () => clock.play(), pause: () => clock.pause(),
+    loop: (from, span) => { clock.loop = from == null ? null : { from, span }; },
+    setLocation: (lat, lon, tz = null) => { here = { lat, lon, tz }; applyZone(); },
+    setWeather: (name) => { fake = Object.hasOwn(PREVIEW, name) ? PREVIEW[name] : null; weather = fake; },
+    astronomy: (ms, loc = here) => astronomy(ms, loc),
+    zoneOffset,
+    info: () => ({ time: clock.now(), astro, when, sunAlt, dark, location: { ...here } }),
+  };
   addEventListener('resize', size); size(); loadSky();
   /* the hero is rendered by React after this file runs, so redraw once it shows up */
   const ready = new MutationObserver(() => { if (document.querySelector('.g-lead')) { ready.disconnect(); draw(last); } });
   ready.observe(document.getElementById('root'), { childList: true, subtree: true });
-  if (still) addEventListener('scroll', () => draw(0), { passive: true });
+  if (still) { addEventListener('scroll', () => draw(0), { passive: true }); setInterval(() => { if (!document.hidden) draw(0); }, 1000); } /* reduced motion: no animation, but the sun still moves */
   else (function loop(t = 0) { if (!document.hidden && t - last > 32) { last = t; draw(t); } requestAnimationFrame(loop); })();
 })();
 
