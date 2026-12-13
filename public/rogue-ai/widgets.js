@@ -7,7 +7,7 @@
      echo  (Fun)      an arcade memory game against the AI
      grow  (Math)     "Growth Lab": slide a line until it fits the sprout data
      vault (Math)     "Seed Vault": four dials, each one an equation that must balance
-     floorplan, keygrid, patrol (Logic)   the three Missing Map boards: place rooms, a logic grid, a timed patrol route
+     pattern, lineup, lightgrid (Logic)   the three Archive locks: a pattern to finish, four robots to put in order, a 4 × 4 color grid
      smash, paddle, slide (Fun)            the arcade: whack the glitches, Pong vs the AI, a sliding tile message
    To add a widget: add a function to window.RogueWidgets and put its name in WIDGETS in rogue.js (server). */
 (() => {
@@ -280,147 +280,110 @@ W.vault = ({ h, sfx, setAnswer, task }) => {
 };
 
 /* =====================================================================
-   LOGIC 1: The Floor Plan. Place six rooms on a 2 × 3 map. Each worker note shows live whether the map agrees with it.
+   LOGIC 1: The Pattern Lock. Three rows of symbols, each missing its last one. Tap the piece that fits.
+   The widget does not say which pick is right: the code (one letter per row) is checked by the server.
    ===================================================================== */
-W.floorplan = ({ h, sfx, setAnswer, task }) => {
-  const sid = 'floor:' + task.id, ROOMS = { A: 'Archive', C: 'Control Room', G: 'Generator', L: 'Lab', S: 'Server', V: 'Vault' };
-  const S = Object.assign({ cells: ['', '', '', '', '', ''], pick: '' }, store.get(sid, {}));
-  if (!Array.isArray(S.cells) || S.cells.length !== 6) S.cells = ['', '', '', '', '', ''];
-  const rc = (i) => [Math.floor(i / 3), i % 3], touch = (i, j) => { const [a, b] = rc(i), [c, d] = rc(j); return Math.abs(a - c) + Math.abs(b - d) === 1; };
-  const corner = (i) => [0, 2, 3, 5].includes(i);
-  const NOTES = [
-    ['The Control Room was in the middle of the top row.', 'C', (p) => p.C === 1],
-    ['The Archive was in one of the four corners.', 'A', (p) => corner(p.A)],
-    ['The Server shared a wall with the Generator.', 'SG', (p) => touch(p.S, p.G)],
-    ['From the Lab, the stairs went straight down into the Vault.', 'LV', (p) => p.V === p.L + 3],
-    ['The Vault and the Generator never shared a wall.', 'VG', (p) => !touch(p.V, p.G)],
-    ['The Lab was on the right-hand edge of the map.', 'L', (p) => p.L % 3 === 2],
+W.pattern = ({ h, sfx, setAnswer, task }) => {
+  const sid = 'pattern:' + task.id;
+  const ROWS = [
+    { name: 'Row 1', seq: ['▲', '●', '▲', '●', '▲'], opts: ['▲', '■', '●', '◆'] },
+    { name: 'Row 2', seq: ['■', '■■', '■■■', '■■■■'], opts: ['■■■', '■■■■■', '■■■■■■', '■■■■'] },
+    { name: 'Row 3', seq: ['↑', '→', '↓', '←', '↑', '→'], opts: ['↑', '→', '←', '↓'] },
   ];
-  const board = h('div', { class: 'fp-map', role: 'grid', 'aria-label': 'Map, two rows of three' }), tray = h('div', { class: 'fp-tray' });
-  const notes = h('ul', { class: 'notes' }), out = h('div', { class: 'lock' });
+  const S = Object.assign({ pick: [-1, -1, -1] }, store.get(sid, {}));
+  if (!Array.isArray(S.pick) || S.pick.length !== 3 || S.pick.some((v) => !Number.isInteger(v) || v < -1 || v > 3)) S.pick = [-1, -1, -1];
+  const wrap = h('div', { class: 'pat' }), out = h('div', { class: 'lock' });
   const save = () => store.set(sid, S);
-  function tap(i) {
-    if (S.pick) { const old = S.cells[i]; S.cells[i] = S.pick; S.pick = old || ''; sfx.ok(); }
-    else if (S.cells[i]) { S.pick = S.cells[i]; S.cells[i] = ''; }
-    save(); draw();
-  }
   function draw() {
-    const p = {}; S.cells.forEach((r, i) => { if (r) p[r] = i; });
-    const left = Object.keys(ROOMS).filter((r) => !S.cells.includes(r));
-    tray.replaceChildren(h('span', { class: 'mute' }, left.length ? (S.pick ? `Now tap a spot for the ${ROOMS[S.pick]}.` : 'Tap a room:') : 'Every room is on the map.'),
-      ...left.map((r) => h('button', { type: 'button', class: 'chipbtn' + (S.pick === r ? ' on' : ''), 'aria-pressed': S.pick === r, onclick: () => { S.pick = S.pick === r ? '' : r; save(); draw(); } }, ROOMS[r])));
-    board.replaceChildren(...S.cells.map((r, i) => h('button', { type: 'button', class: 'fp-cell' + (r ? ' full' : '') + (S.pick && !r ? ' open' : ''), 'aria-label': `${i < 3 ? 'Top' : 'Bottom'} row, ${['left', 'middle', 'right'][i % 3]}: ${r ? ROOMS[r] : 'empty'}`, onclick: () => tap(i) },
-      r ? [h('b', {}, r), h('span', {}, ROOMS[r])] : h('span', { class: 'mute' }, S.pick ? 'Place here' : 'Unknown'))));
-    let agree = 0;
-    notes.replaceChildren(...NOTES.map(([t, need, f], n) => {
-      const ready = Array.from(need).every((r) => r in p), ok = ready && f(p); if (ok) agree++;
-      return h('li', { class: 'note' + (ready ? (ok ? ' yes' : ' no') : '') }, h('small', {}, 'Note ' + (n + 1)), h('span', {}, t), h('em', {}, ready ? (ok ? '✔ agrees' : '✖ broken') : '· waiting'));
+    wrap.replaceChildren(...ROWS.map((r, ri) => {
+      const p = S.pick[ri];
+      return h('div', { class: 'pat-row' },
+        h('p', { class: 'cap' }, '▸ ' + r.name),
+        h('div', { class: 'pat-seq', role: 'img', 'aria-label': `${r.name}: ${r.seq.join(', ')}, then a missing symbol` },
+          r.seq.map((t) => h('span', { class: 'pat-tok' }, t)),
+          h('span', { class: 'pat-tok q' + (p >= 0 ? ' filled' : '') }, p >= 0 ? r.opts[p] : '?')),
+        h('div', { class: 'pat-opts' }, r.opts.map((t, oi) => h('button', { type: 'button', class: 'chipbtn pat-opt' + (p === oi ? ' on' : ''), 'aria-pressed': p === oi, 'aria-label': `${r.name}, choice ${'ABCD'[oi]}: ${t}`, onclick: () => { S.pick[ri] = oi; save(); sfx.ok(); draw(); } }, h('small', {}, 'ABCD'[oi]), t))));
     }));
-    const full = S.cells.every(Boolean), code = full ? S.cells.join('') : '';
-    out.replaceChildren(h('p', { class: full && agree === 6 ? 'ok' : 'mute' }, full ? (agree === 6 ? '✔ Every note agrees. The map is whole.' : `${agree} of 6 notes agree. Keep moving rooms.`) : 'Place all six rooms to read the map.'),
-      h('div', { class: 'bar' }, h('button', { class: 'btn alt sm', type: 'button', disabled: !full, onclick: () => { setAnswer(code); sfx.ok(); } }, 'Put this map in the answer box'),
-        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { S.cells = ['', '', '', '', '', '']; S.pick = ''; save(); draw(); } }, 'Clear the map')));
-  }
-  draw();
-  return h('div', { class: 'wd fp' }, h('p', { class: 'cap' }, '▸ The worn map'), tray, board, h('p', { class: 'cap' }, '▸ Worker notes'), notes, out);
-};
-
-/* =====================================================================
-   LOGIC 2: Who Held Which Key. A classic logic grid. One tap = ✖, two taps = ●.
-   A ● crosses out the rest of its row and column. Once every worker has one shift and one card, the notes are checked.
-   ===================================================================== */
-W.keygrid = ({ h, sfx, setAnswer, task }) => {
-  const sid = 'keys:' + task.id;
-  const WK = [['M', 'Mara'], ['T', 'Theo'], ['I', 'Ines']], SH = [['m', 'Morning'], ['a', 'Afternoon'], ['n', 'Night']], CD = [['G', 'Gray'], ['B', 'Blue'], ['W', 'White']];
-  const S = Object.assign({ ws: {}, wc: {}, cs: {} }, store.get(sid, {}));
-  const ORD = { m: 0, a: 1, n: 2 };
-  const NOTES = [
-    ['The blue card only ever opened the night doors.', (sh, cd) => WK.every(([w]) => cd[w] !== 'B' || sh[w] === 'n')],
-    ['Mara never took the night shift. She hated the dark.', (sh) => sh.M !== 'n'],
-    ['Mara never once touched the gray card.', (sh, cd) => cd.M !== 'G'],
-    ['Theo always clocked out before Ines clocked in.', (sh) => ORD[sh.T] < ORD[sh.I]],
-    ['Nobody used the gray card in the afternoon.', (sh, cd) => WK.every(([w]) => cd[w] !== 'G' || sh[w] !== 'a')],
-  ];
-  const wrap = h('div', { class: 'kg' }), notes = h('ul', { class: 'notes' }), out = h('div', { class: 'lock' });
-  const save = () => store.set(sid, S);
-  function click(g, rows, cols, r, c) {
-    const G = S[g], k = r + c, v = G[k] || '', nx = v === '' ? 'x' : v === 'x' ? 'o' : '';
-    if (nx) G[k] = nx; else delete G[k];
-    if (nx === 'o') { rows.forEach(([rr]) => { if (rr !== r && !G[rr + c]) G[rr + c] = 'x'; }); cols.forEach(([cc]) => { if (cc !== c && !G[r + cc]) G[r + cc] = 'x'; }); sfx.ok(); }
-    save(); draw();
-  }
-  const grid = (g, title, rows, cols) => h('div', { class: 'kg-box' }, h('p', { class: 'cap' }, title),
-    h('table', { class: 'kg-t' }, h('thead', {}, h('tr', {}, h('th', {}), cols.map(([, n]) => h('th', { scope: 'col' }, n)))),
-      h('tbody', {}, rows.map(([r, rn]) => h('tr', {}, h('th', { scope: 'row' }, rn), cols.map(([c, cn]) => {
-        const v = S[g][r + c] || '';
-        return h('td', {}, h('button', { type: 'button', class: 'kg-c ' + v, 'aria-label': `${rn} and ${cn}: ${v === 'o' ? 'yes' : v === 'x' ? 'no' : 'unknown'}`, onclick: () => click(g, rows, cols, r, c) }, v === 'o' ? '●' : v === 'x' ? '✖' : ''));
-      }))))));
-  const pick = (G, cols) => { const m = {}; for (const [w] of WK) { const hit = cols.filter(([c]) => G[w + c] === 'o'); if (hit.length !== 1) return null; m[w] = hit[0][0]; } return new Set(Object.values(m)).size === 3 ? m : null; };
-  function draw() {
-    wrap.replaceChildren(grid('ws', 'Workers and shifts', WK, SH), grid('wc', 'Workers and cards', WK, CD), grid('cs', 'Cards and shifts (scratch)', CD, SH));
-    const sh = pick(S.ws, SH), cd = pick(S.wc, CD), done = sh && cd;
-    let agree = 0;
-    notes.replaceChildren(...NOTES.map(([t, f], n) => { const ok = done && f(sh, cd); if (ok) agree++; return h('li', { class: 'note' + (done ? (ok ? ' yes' : ' no') : '') }, h('small', {}, 'Staff log ' + (n + 1)), h('span', {}, t), h('em', {}, done ? (ok ? '✔ agrees' : '✖ broken') : '· waiting')); }));
-    const code = done ? SH.map(([s]) => WK.find(([w]) => sh[w] === s)[0]).join('') + '-' + SH.map(([s]) => cd[WK.find(([w]) => sh[w] === s)[0]]).join('') : '';
-    out.replaceChildren(h('p', { class: done && agree === 5 ? 'ok' : 'mute' }, done ? (agree === 5 ? '✔ Every note agrees.' : `${agree} of 5 notes agree with your grid.`) : 'Give every worker exactly one ● for a shift and one ● for a card.'),
+    const done = S.pick.every((v) => v >= 0), code = done ? S.pick.map((v) => 'ABCD'[v]).join('') : '';
+    out.replaceChildren(h('p', { class: 'mute' }, done ? 'Your code is ready. If the lock stays shut, look at the row that feels least sure.' : 'Pick one piece for each row to build your code.'),
       h('div', { class: 'term codeline' }, code || '—'),
-      h('div', { class: 'bar' }, h('button', { class: 'btn alt sm', type: 'button', disabled: !code, onclick: () => { setAnswer(code); sfx.ok(); } }, 'Put this code in the answer box'),
-        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { S.ws = {}; S.wc = {}; S.cs = {}; save(); draw(); } }, 'Clear the grid')));
+      h('div', { class: 'bar' }, h('button', { class: 'btn alt sm', type: 'button', disabled: !done, onclick: () => { setAnswer(code); sfx.ok(); } }, 'Put this code in the answer box'),
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { S.pick = [-1, -1, -1]; save(); draw(); } }, 'Clear my picks')));
   }
   draw();
-  return h('div', { class: 'wd keys' }, h('p', { class: 'cap' }, '▸ Staff log notes'), notes, wrap, out);
+  return h('div', { class: 'wd pattern' }, wrap, out);
 };
 
 /* =====================================================================
-   LOGIC 3: The Patrol Route. Walk the facility one minute at a time. Cameras watch some rooms at set minutes.
-   The widget refuses a move into a watched room, and only fills the answer for a fastest route that stops at J.
+   LOGIC 2: The Charging Line. Four robots stand in a line. Move them with the arrows until every clue turns green.
    ===================================================================== */
-W.patrol = ({ h, sfx, setAnswer, task }) => {
-  const sid = 'patrol:' + task.id, CELLS = 'ABCDEFGHIJKL', SEALED = ['AE', 'GK'], CAM = { F: [2, 3], B: [3] }, BEST = 7;
-  const S = Object.assign({ path: ['A'], caught: 0 }, store.get(sid, {}));
-  if (!Array.isArray(S.path) || !S.path.length || S.path[0] !== 'A') S.path = ['A'];
-  const save = () => store.set(sid, S), pos = (c) => [Math.floor(CELLS.indexOf(c) / 4), CELLS.indexOf(c) % 4];
-  const nb = (c) => Array.from(CELLS).filter((d) => { const [a, b] = pos(c), [x, y] = pos(d); return Math.abs(a - x) + Math.abs(b - y) === 1 && !SEALED.includes([c, d].sort().join('')); });
-  const watched = (c, m) => (CAM[c] || []).includes(m);
-  const minute = () => S.path.length - 1, here = () => S.path[S.path.length - 1], done = () => here() === 'L' && S.path.includes('J');
-  const map = h('div', { class: 'pt-map', role: 'group', 'aria-label': 'Facility map' }), info = h('div', { class: 'pt-info' }), msg = h('p', { class: 'mute', role: 'status', 'aria-live': 'polite' });
-  function move(d) {
-    if (done()) return;
-    const m = minute() + 1;
-    if (watched(d, m)) { S.caught++; save(); sfx.bad(); msg.className = 'bad'; msg.textContent = `Caught! The camera in ${d} is watching at minute ${m}. The AI lets you step back. Try another way.`; draw(); return; }
-    S.path.push(d); save(); sfx.ok();
-    if (d === 'L' && !S.path.includes('J')) { msg.className = 'bad'; msg.textContent = 'The exit stays locked. You never stopped at J, the override terminal.'; }
-    else if (done() && minute() === BEST) { msg.className = 'ok'; msg.textContent = `✔ Out in ${BEST} minutes, unseen, by way of the override. That is the fastest route. It is in the answer box.`; setAnswer(S.path.join('')); sfx.win(); }
-    else if (done()) { msg.className = 'bad'; msg.textContent = `You got out in ${minute()} minutes. The patrol log shows a route that takes only ${BEST}. Undo or start over to find it.`; }
-    else { msg.className = 'mute'; msg.textContent = d === here() && S.path[S.path.length - 2] === d ? `You wait in ${d}. Minute ${m}.` : `Minute ${m}: you are in ${d}.`; }
-    draw();
+W.lineup = ({ h, sfx, setAnswer, task }) => {
+  const sid = 'lineup:' + task.id, BOT = { C: 'Cog', D: 'Dot', P: 'Pip', Z: 'Zap' }, START = ['Z', 'C', 'D', 'P'];
+  const S = Object.assign({ o: START.slice() }, store.get(sid, {}));
+  if (!Array.isArray(S.o) || S.o.length !== 4 || START.some((r) => !S.o.includes(r))) S.o = START.slice();
+  const at = (o, r) => o.indexOf(r);
+  const CLUES = [
+    ['Pip is first in line, right next to the charger.', (o) => o[0] === 'P'],
+    ['Zap is directly behind Cog. Nobody stands between them.', (o) => at(o, 'Z') === at(o, 'C') + 1],
+    ['Dot is not at the very back of the line.', (o) => o[3] !== 'D'],
+  ];
+  const line = h('div', { class: 'lu-line' }), notes = h('ul', { class: 'notes' }), out = h('div', { class: 'lock' });
+  const save = () => store.set(sid, S);
+  function move(i, d) { const j = i + d; if (j < 0 || j > 3) return; [S.o[i], S.o[j]] = [S.o[j], S.o[i]]; save(); sfx.ok(); draw(); }
+  function draw() {
+    const o = S.o;
+    line.replaceChildren(...o.map((r, i) => h('div', { class: 'lu-bot' },
+      h('small', {}, i === 0 ? 'Spot 1 · FRONT ⚡' : i === 3 ? 'Spot 4 · BACK' : 'Spot ' + (i + 1)),
+      h('b', { class: 'lu-face', 'aria-hidden': 'true' }, r), h('span', {}, BOT[r]),
+      h('div', { class: 'mv' },
+        h('button', { type: 'button', 'aria-label': `Move ${BOT[r]} toward the front`, disabled: i === 0, onclick: () => move(i, -1) }, '◀'),
+        h('button', { type: 'button', 'aria-label': `Move ${BOT[r]} toward the back`, disabled: i === 3, onclick: () => move(i, 1) }, '▶')))));
+    let agree = 0;
+    notes.replaceChildren(...CLUES.map(([t, f], n) => { const ok = f(o); if (ok) agree++; return h('li', { class: 'note ' + (ok ? 'yes' : 'no') }, h('small', {}, 'Clue ' + (n + 1)), h('span', {}, t), h('em', {}, ok ? '✔ agrees' : '✖ not yet')); }));
+    const code = o.join('');
+    out.replaceChildren(h('p', { class: agree === CLUES.length ? 'ok' : 'mute' }, agree === CLUES.length ? '✔ Every clue agrees. The line is in order.' : `${agree} of ${CLUES.length} clues agree. Keep moving robots.`),
+      h('div', { class: 'term codeline' }, code),
+      h('div', { class: 'bar' }, h('button', { class: 'btn alt sm', type: 'button', onclick: () => { setAnswer(code); sfx.ok(); } }, 'Put this line in the answer box'),
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { S.o = START.slice(); save(); draw(); } }, 'Start over')));
+  }
+  draw();
+  return h('div', { class: 'wd lineup' }, h('p', { class: 'cap' }, '▸ The line, front to back'), line, h('p', { class: 'cap' }, '▸ What the robots remember'), notes, out);
+};
+
+/* =====================================================================
+   LOGIC 3: The Light Grid. A 4 × 4 grid: every row and every column holds red, green, blue and yellow once.
+   Some panels are lit already. Tap a dark panel to cycle its color. A repeated color shows a red outline.
+   ===================================================================== */
+W.lightgrid = ({ h, sfx, setAnswer, task }) => {
+  const sid = 'lgrid:' + task.id, COL = { R: ['Red', '#ff3b4a'], G: ['Green', '#5dffa0'], B: ['Blue', '#4d8bff'], Y: ['Yellow', '#ffc04d'] }, CYCLE = ['', 'R', 'G', 'B', 'Y'];
+  const GIVEN = 'R..YG.Y.YBG.....'; /* row by row, "." is a dark panel */
+  const S = Object.assign({ c: Array(16).fill('') }, store.get(sid, {}));
+  if (!Array.isArray(S.c) || S.c.length !== 16 || S.c.some((v) => v && !COL[v])) S.c = Array(16).fill('');
+  const fixed = (i) => GIVEN[i] !== '.', val = (i) => (fixed(i) ? GIVEN[i] : S.c[i]);
+  const grid = h('div', { class: 'lt-grid', role: 'grid', 'aria-label': 'Light grid, four rows of four' }), out = h('div', { class: 'lock' });
+  const save = () => store.set(sid, S);
+  function tap(i) { if (fixed(i)) return; S.c[i] = CYCLE[(CYCLE.indexOf(S.c[i]) + 1) % CYCLE.length]; save(); sfx.ok(); draw(); }
+  function clash(i) {
+    const v = val(i); if (!v) return false; const r = Math.floor(i / 4), c = i % 4;
+    for (let k = 0; k < 4; k++) { if (k !== c && val(r * 4 + k) === v) return true; if (k !== r && val(k * 4 + c) === v) return true; }
+    return false;
   }
   function draw() {
-    const c = here(), m = minute(), next = done() ? [] : nb(c);
-    map.replaceChildren(...Array.from(CELLS).map((r) => {
-      const cam = CAM[r], cls = ['pt-cell'];
-      if (r === c) cls.push('here'); else if (next.includes(r)) cls.push('reach');
-      if (S.path.includes(r)) cls.push('been'); if (watched(r, m)) cls.push('watch'); else if (watched(r, m + 1)) cls.push('soon');
-      if (SEALED.some((p) => p[0] === r)) cls.push('seal-b'); if (SEALED.some((p) => p[1] === r)) cls.push('seal-t');
-      const tag = r === 'A' ? 'Start' : r === 'J' ? 'Override' : r === 'L' ? 'Exit' : cam ? `Camera, minute${cam.length > 1 ? 's' : ''} ${cam.join(' and ')}` : '';
-      return h('button', { type: 'button', class: cls.join(' '), disabled: !next.includes(r), 'aria-label': `Room ${r}${tag ? ', ' + tag : ''}${r === c ? ', you are here' : ''}`, onclick: () => move(r) }, h('b', {}, r), tag ? h('small', {}, cam ? '◉ ' + cam.join(', ') : tag) : null, r === c ? h('i', { class: 'you', 'aria-hidden': 'true' }, '●') : null);
+    const bad = Array.from({ length: 16 }, (_, i) => clash(i)), anyBad = bad.some(Boolean), filled = Array.from({ length: 16 }, (_, i) => val(i)).filter(Boolean).length;
+    grid.replaceChildren(...Array.from({ length: 16 }, (_, i) => {
+      const v = val(i), r = Math.floor(i / 4), c = i % 4;
+      return h('button', { type: 'button', class: 'lt-cell' + (v ? ' lit' : '') + (fixed(i) ? ' fixed' : '') + (bad[i] ? ' clash' : '') + (r === 3 ? ' ans' : ''), style: v ? `--lc:${COL[v][1]}` : '', disabled: fixed(i),
+        'aria-label': `Row ${r + 1}, column ${c + 1}: ${v ? COL[v][0] : 'dark'}${fixed(i) ? ', already lit' : ''}${bad[i] ? ', repeats a color' : ''}`, onclick: () => tap(i) }, v || '');
     }));
-    info.replaceChildren(h('div', { class: 'pt-clock' }, h('small', {}, 'Minute'), h('b', {}, String(m))),
-      h('div', { class: 'pt-path term' }, S.path.map((r, i) => `${i}:${r}`).join('  ')),
-      h('div', { class: 'bar' }, h('button', { class: 'btn alt sm', type: 'button', disabled: done(), onclick: () => move(c) }, 'Wait 1 minute'),
-        h('button', { class: 'btn ghost sm', type: 'button', disabled: S.path.length < 2, onclick: () => { S.path.pop(); save(); msg.className = 'mute'; msg.textContent = `Back to minute ${minute()}.`; draw(); } }, 'Undo'),
-        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { S.path = ['A']; save(); msg.className = 'mute'; msg.textContent = 'Back at A, minute 0.'; draw(); } }, 'Start over')));
+    const full = filled === 16, good = full && !anyBad, code = good ? [12, 13, 14, 15].map((i) => val(i)).join('') : '';
+    out.replaceChildren(h('p', { class: good ? 'ok' : anyBad ? 'bad' : 'mute' }, good ? '✔ Every row and every column has all four colors.' : anyBad ? '✖ A color repeats in a row or column. Look for the red outlines.' : `${filled} of 16 panels are lit. No color repeats so far.`),
+      h('p', { class: 'mute' }, 'Your answer is the bottom row (underlined), left to right.'),
+      h('div', { class: 'term codeline' }, code || '—'),
+      h('div', { class: 'bar' }, h('button', { class: 'btn alt sm', type: 'button', disabled: !good, onclick: () => { setAnswer(code); sfx.ok(); } }, 'Put the bottom row in the answer box'),
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { S.c = Array(16).fill(''); save(); draw(); } }, 'Clear my panels')));
   }
-  const rules = h('ul', { class: 'notes' }, [
-    'Every move into the next room takes 1 minute. Waiting where you are also takes 1 minute. You start in A at minute 0.',
-    'Two doors are welded shut: between A and E, and between G and K. Red bars on the map.',
-    'The camera in F watches during minutes 2 and 3. The camera in B watches during minute 3.',
-    'Stand in a room while its camera is watching and you are caught. Rooms about to be watched glow faintly.',
-    'Stop at J, the override terminal, before you leave through L.',
-  ].map((t, n) => h('li', { class: 'note' }, h('small', {}, 'Patrol note ' + (n + 1)), h('span', {}, t))));
   draw();
-  msg.textContent = 'Tap a glowing room next to you to move there.';
-  return h('div', { class: 'wd patrol' }, h('p', { class: 'cap' }, '▸ Patrol notes'), rules, map, info, msg);
+  return h('div', { class: 'wd lightgrid' }, h('p', { class: 'cap' }, '▸ The floor panels'), grid, out);
 };
 
 /* =====================================================================
