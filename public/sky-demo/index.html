@@ -36,6 +36,7 @@
   .hint { color: var(--dim); font-size: 12px; margin: 0; }
   .hint code { color: var(--ink); }
   .hud.min .more { display: none; }
+  .hud:not(.min) #wxmini { display: none; }
   .hud.min { gap: 8px; }
   @media (max-width: 560px) { .clock { font-size: 26px; } .hud { padding: 10px 12px; left: 8px; right: 8px; bottom: 8px; gap: 8px; } .chart { height: 52px; } .phase b { font-size: 15px; } .phase span { font-size: 11px; } .date { font-size: 12px; } }
   @media (max-height: 640px) and (orientation: landscape) { .hud { max-width: 420px; } }
@@ -64,6 +65,7 @@
     <button data-spd="90" title="90 seconds per day">Normal</button>
     <button data-spd="30" title="30 seconds per day">Fast</button>
     <button id="live" title="Real time at this place, no looping">Live</button>
+    <button id="cycle" aria-pressed="false" title="Step through a whole lunar month, one day at a time">Moon cycle</button>
     <button id="mode" title="Switch between the next real sunset and the next full-moon night">Next sunset</button>
     <label>Place
       <select id="place"></select>
@@ -141,28 +143,47 @@
     if (s > -12) return [morning ? 'Early dawn' : 'Twilight', 'the gradient fades'];
     return m > 0 ? ['Moonlit night', 'moon above the horizon'] : ['Darkness', 'no moon up'];
   }
+  /* moon cycle: one frame per day for a month (29.5 days), at the moment each day when the real moon is highest */
+  let cycle = false, cycleTimer = 0, cycleDay = 0, cycleTimes = [];
+  const phaseName = (m) => { const l = m.lit; if (l < 0.03) return 'New moon'; if (l > 0.97) return 'Full moon'; if (Math.abs(l - 0.5) < 0.06) return m.waxing ? 'First quarter' : 'Last quarter'; return (m.waxing ? 'Waxing ' : 'Waning ') + (l < 0.5 ? 'crescent' : 'gibbous'); };
+  function stopCycle() { cycle = false; clearInterval(cycleTimer); }
+  function startCycle() {
+    const A = (t) => C.astronomy(t, loc), day0 = Date.now(); cycleTimes = [];
+    for (let d = 0; d < 30; d++) { /* the day's highest moon, scanning 24 h in 10-minute steps */
+      let best = -99, at = day0 + d * DAY;
+      for (let t = day0 + d * DAY; t < day0 + (d + 1) * DAY; t += 6e5) { const a = A(t).moon.alt; if (a > best) { best = a; at = t; } }
+      cycleTimes.push(at);
+    }
+    setFold(true); /* clear the view so the moon is visible */
+    C.loop(null); C.pause(); live = false; cycle = true; cycleDay = 0; C.set(cycleTimes[0]);
+    clearInterval(cycleTimer); cycleTimer = setInterval(() => { cycleDay = (cycleDay + 1) % cycleTimes.length; C.set(cycleTimes[cycleDay]); }, 1600);
+    mark();
+  }
   const wxName = (c) => c === 0 ? 'clear' : c <= 3 ? 'partly cloudy' : c === 45 || c === 48 ? 'fog' : c >= 51 && c <= 67 || c >= 80 && c <= 82 ? 'rain' : c >= 71 && c <= 77 || c === 85 || c === 86 ? 'snow' : c >= 95 ? 'thunderstorm' : 'cloudy';
   function tick() {
     const i = C.info(), t = i.time;
     $('clock').textContent = hm(t);
     $('date').textContent = fmt(t, { weekday: 'long', month: 'long', day: 'numeric' }) + (loc.tz ? '' : ' (mean solar time)');
-    const [a, b] = label(i); $('phase').textContent = a;
+    let [a, b] = label(i);
+    if (cycle) { a = phaseName(i.astro.moon); b = `day ${cycleDay + 1} of ${cycleTimes.length}`; }
+    $('phase').textContent = a;
     $('alts').textContent = `${b} · sun ${i.astro.sun.alt.toFixed(0)}° · moon ${i.astro.moon.alt.toFixed(0)}° (${Math.round(i.astro.moon.lit * 100)}% lit)`;
     const w = i.weather; $('wx').textContent = w && w.code != null ? (w.live ? 'Live weather: ' : 'Preview weather: ') + wxName(w.code) + ', ' + w.cloud + '% cloud' + (i.location.name ? ' · ' + i.location.name : '') : 'No live weather (server not reachable): showing a clear sky';
     $('wxmini').textContent = $('wx').textContent;
-    const h = $('head'); if (h && !live) { const x = ((((t - win.from) % DAY) + DAY) % DAY) / DAY * 600; h.setAttribute('x1', x); h.setAttribute('x2', x); }
-    if (h && live) { h.setAttribute('x1', -10); h.setAttribute('x2', -10); }
+    const h = $('head'); if (h && !live && !cycle) { const x = ((((t - win.from) % DAY) + DAY) % DAY) / DAY * 600; h.setAttribute('x1', x); h.setAttribute('x2', x); }
+    if (h && (live || cycle)) { h.setAttribute('x1', -10); h.setAttribute('x2', -10); }
     requestAnimationFrame(tick);
   }
 
-  function setLoop(secsPerDay) { perDay = secsPerDay; live = false; C.loop(win.from, DAY); C.setSpeed(DAY / 1000 / secsPerDay); mark(); }
-  function mark() { document.querySelectorAll('[data-spd]').forEach((b) => b.setAttribute('aria-pressed', String(!live && +b.dataset.spd === perDay))); $('live').setAttribute('aria-pressed', String(live)); $('play').textContent = C.paused ? 'Play' : 'Pause'; $('play').setAttribute('aria-pressed', String(!C.paused)); }
-  function setLive(on) { live = on; if (on) { C.loop(null); C.set(Date.now()); C.setSpeed(1); C.play(); } mark(); }
+  function setLoop(secsPerDay) { stopCycle(); perDay = secsPerDay; live = false; C.loop(win.from, DAY); C.setSpeed(DAY / 1000 / secsPerDay); mark(); }
+  function mark() { document.querySelectorAll('[data-spd]').forEach((b) => b.setAttribute('aria-pressed', String(!live && +b.dataset.spd === perDay))); $('live').setAttribute('aria-pressed', String(live)); $('cycle').setAttribute('aria-pressed', String(cycle)); if (cycle) document.querySelectorAll('[data-spd]').forEach((b) => b.setAttribute('aria-pressed', 'false')); $('play').textContent = C.paused ? 'Play' : 'Pause'; $('play').setAttribute('aria-pressed', String(!C.paused)); }
+  function setLive(on) { stopCycle(); live = on; if (on) { C.loop(null); C.set(Date.now()); C.setSpeed(1); C.play(); } mark(); }
   function relocate(l) { loc = l; C.setLocation(l.lat, l.lon, l.tz); plan(); C.set(win.from); setLoop(perDay); }
 
   document.querySelectorAll('[data-spd]').forEach((b) => (b.onclick = () => { if (live) { plan(); C.set(win.from); } setLoop(+b.dataset.spd); C.play(); mark(); }));
   $('play').onclick = () => { C.paused ? C.play() : C.pause(); mark(); };
   $('live').onclick = () => setLive(true);
+  $('cycle').onclick = () => { if (cycle) { plan(); C.set(win.from); setLoop(perDay); C.play(); } else startCycle(); mark(); };
   $('place').onchange = () => { const p = PLACES[$('place').value]; if (p[1] === null) return; if (p[1] === 'me') return location.assign(location.pathname); $('lat').value = p[1]; $('lon').value = p[2]; relocate({ lat: p[1], lon: p[2], tz: p[3] }); };
   $('mode').onclick = () => { mode = mode === 'sunset' ? 'full' : 'sunset'; $('mode').textContent = mode === 'sunset' ? 'Next sunset' : 'Next full moon'; plan(); C.set(win.from); setLoop(perDay); };
   const custom = () => { const la = +$('lat').value, lo = +$('lon').value; if (Math.abs(la) <= 90 && Math.abs(lo) <= 180 && $('lat').value !== '' && $('lon').value !== '') { $('place').value = PLACES.length - 1; relocate({ lat: la, lon: lo, tz: null }); } };
