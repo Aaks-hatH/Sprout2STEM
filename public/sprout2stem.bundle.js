@@ -2259,6 +2259,13 @@
     const [filter, setFilter] = useState('All');
     const [rsvpFor, setRsvpFor] = useState(null);
     useEffect(() => { setList(events); }, [events]);
+    /* the ocean shows these as buoys and can ask for the RSVP dialog */
+    useEffect(() => { window.dispatchEvent(new CustomEvent('sea:events', { detail: list })); }, [list]);
+    useEffect(() => {
+      const open = (e) => setRsvpFor(e.detail);
+      window.addEventListener('sea:rsvp', open);
+      return () => window.removeEventListener('sea:rsvp', open);
+    }, []);
     const reload = useCallback(() => {
       fetch(API_BASE + '/api/content', { headers: { Accept: 'application/json' } }).then((r) => r.json()).then((c) => { if (Array.isArray(c.events)) setList(c.events); }).catch(() => {});
     }, []);
