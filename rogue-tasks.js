@@ -50,41 +50,41 @@ const science = [
 /* The first version of the Science tasks. An event that still has exactly these gets the gentler tasks automatically. */
 const oldScience = { titles: ['Specimen 1: First contact', 'Specimen 2: The hidden strand', 'Specimen 3: The mystery message', 'Specimen 4: The challenge strand', 'Specimen 5: Write your own message'], answers: ['mean', 'sum', 'slope', 'ratio'] };
 
-/* The Logic tasks. The AI locked the team in a room with nothing but a worn, half-missing map.
-   The workers' notes are now on screen, inside an interactive board for each puzzle (see widgets.js), so no printing is needed.
-   1 floorplan: place the rooms on the map   2 keygrid: a logic grid   3 patrol: walk a route past timed cameras
-   Every puzzle was checked by brute force: exactly one answer fits, and every note is needed to get it. */
+/* The Logic tasks. The AI sealed the Archive behind three locks. None needs a key: each one opens when you reason it out.
+   Every lock is short, has clear rules, and has exactly one answer (checked by brute force; every clue is needed).
+   1 pattern: what comes next   2 lineup: put four robots in order from simple clues   3 lightgrid: fill a 4 × 4 grid, no color twice in a row or column */
 const logic = [
   {
-    station: 'logic', type: 'question', widget: 'floorplan', title: 'The Floor Plan',
-    story: 'The AI has locked you in a room with nothing you can use against it. Nothing except a map. The map is old, worn out, and most of it is missing. The people who worked here left notes about what they remember. No single note is enough, but together they fill the map in.',
-    prompt: 'The six worker notes are pinned under the map. Tap a room, then tap a spot on the map to put it there. Tap a placed room to pick it back up. Each note turns green when your map agrees with it and red when your map breaks it.\n\nYour answer is the first letter of each room, reading the top row left to right, then the bottom row left to right.',
-    solution: 'ACLGSV',
-    validation: { mode: 'regex', answers: ['^\\s*A\\W*C\\W*L\\W*G\\W*S\\W*V\\s*$'] },
-    hints: ['Start with the one note that gives an exact spot.', 'The Lab is on the right edge, and the Vault is straight below it. On a map with two rows, only one place works for both.', 'The Generator cannot be bottom middle, because it would touch the Vault. Try the Archive in each corner that is left, and keep the Server touching the Generator.', 'Top row: Archive, Control, Lab. Bottom row: Generator, Server, Vault. So the answer is ACLGSV.'],
+    station: 'logic', type: 'question', widget: 'pattern', title: 'Lock 1: The Pattern Lock',
+    story: 'The Archive holds everything the AI has ever learned, and it has sealed the doors with three locks. None of them needs a key. Each one opens when you work it out. The first lock is made of patterns, and the last piece of every pattern is missing.',
+    prompt: 'There are three rows. Each row is a pattern that repeats or grows, and the last spot is a question mark. Work out what belongs there and tap it from the four choices.\n\nYour answer is the three letters you tapped, in order: row 1, then row 2, then row 3.',
+    solution: 'CBD',
+    validation: { mode: 'regex', answers: ['^\\s*C\\W*B\\W*D\\s*$'] },
+    hints: ['Look along a row and find the part that keeps coming back.', 'Row 1 swaps between two shapes. Row 2 gets bigger by the same amount every step.', 'Row 3: the arrow turns the same way every step, like the hand of a clock (up, right, down, left, and round again).', 'Row 1 is C, row 2 is B, row 3 is D. The answer is CBD.'],
   },
   {
-    station: 'logic', type: 'question', widget: 'keygrid', title: 'Who Held Which Key',
-    story: 'The next page of the map is a staff log, and most of it has been torn away. Three workers each worked one shift and carried one keycard. The log does not say who did what. The workers remember a few things, though, and a few things are enough.',
-    prompt: 'Three workers (Mara, Theo and Ines) each worked a different shift (morning, afternoon, night) and each carried a different keycard (gray, blue, white). Use the five notes and the logic grid to work out who worked when, and with which card. Tap a box once for ✖ (cannot be) and twice for ● (must be).\n\nYour answer has two parts joined by a dash. First, the first letter of each worker in order of shift: morning, afternoon, night. Then the first letter of each keycard in that same order (G for gray, B for blue, W for white).',
-    solution: 'TMI-GWB',
-    validation: { mode: 'regex', answers: ['^\\s*T\\W*M\\W*I\\W*G\\W*W\\W*B\\s*$'] },
-    hints: ['Mark what is certain first. Put a ✖ when a note says something cannot be true, and a ● when it must be.', 'The blue card belongs to the night shift, and Mara never worked at night, so Mara never had blue. She never had gray either.', 'Mara has the white card. The gray card is not used in the afternoon, so gray is the morning card and white is the afternoon card. That puts Mara in the afternoon.', 'Morning: Theo with gray. Afternoon: Mara with white. Night: Ines with blue. So the answer is TMI-GWB.'],
+    station: 'logic', type: 'question', widget: 'lineup', title: 'Lock 2: The Charging Line',
+    story: 'The second lock is a line of four robots waiting at the charging dock. The AI shuffled them, and the robots only remember a few simple things about where they stood. The lock opens when the line is back in its true order.',
+    prompt: 'Four robots wait to charge: Cog, Dot, Pip and Zap. Spot 1 is at the front, next to the charger. Spot 4 is at the back. Use the ◀ ▶ buttons to move the robots. Each clue turns green when your line agrees with it and red when it does not.\n\nYour answer is the first letter of each robot, from the front of the line to the back.',
+    solution: 'PDCZ',
+    validation: { mode: 'regex', answers: ['^\\s*P\\W*D\\W*C\\W*Z\\s*$'] },
+    hints: ['Start with the clue that tells you exactly where one robot stands.', 'Pip is first. Cog and Zap stay together, with Zap right behind Cog. Where can that pair fit in spots 2, 3 and 4?', 'If Cog and Zap took spots 2 and 3, Dot would be last. But Dot is not last. So Cog and Zap take spots 3 and 4.', 'Front to back: Pip, Dot, Cog, Zap. The answer is PDCZ.'],
   },
   {
-    station: 'logic', type: 'question', widget: 'patrol', title: 'The Patrol Route',
-    story: 'You know the rooms now. The last page of the map shows the whole facility, and it shows something worse: the AI watches the rooms one at a time, on a schedule. To reach the exit you have to move when it is not looking, and you must stop at the override terminal on the way.',
-    prompt: 'Walk from room A to the exit, room L. Tap a room next to you to move there, or press Wait to stay put. Every move and every wait takes one minute. Stop at J, the override terminal, on the way, and never stand in a room while its camera is watching. Find the fastest route.\n\nYour answer is every room you stand in, in order, starting with A and ending with L. For example, a route that starts A, B, F would begin ABF.',
-    solution: 'ABCGFJKL',
-    validation: { mode: 'regex', answers: ['^\\s*A\\W*B\\W*C\\W*G\\W*F\\W*J\\W*K\\W*L\\s*$'] },
-    hints: ['Count the minutes carefully. Your first move ends minute 1, your second move ends minute 2, and so on. Waiting also uses a minute.', 'Look at the sealed doors first, then at when each camera watches. Try the direct way and see where the cameras catch you.', 'Going through B and then F fails, because F is watched in minutes 2 and 3, and you cannot wait in B either. Go around instead, through C and G.', 'The route is A, B, C, G, F, J, K, L. That is 7 moves, and it stops at J, the override terminal. So the answer is ABCGFJKL.'],
+    station: 'logic', type: 'question', widget: 'lightgrid', title: 'Lock 3: The Light Grid',
+    story: 'The last lock is a floor of sixteen panels, and the AI has only lit some of them. Every row and every column must show all four colors, red, green, blue and yellow, with no color twice. Light the dark panels and the way out opens.',
+    prompt: 'Fill the grid so that every row and every column has each color exactly once: red (R), green (G), blue (B) and yellow (Y). The panels with a bright border are already lit and cannot be changed. Tap a dark panel to change its color. If a color repeats in a row or column, those panels get a red outline so you can find the mistake.\n\nYour answer is the bottom row, read left to right, as four letters.',
+    solution: 'BYRG',
+    validation: { mode: 'regex', answers: ['^\\s*B\\W*Y\\W*R\\W*G\\s*$'] },
+    hints: ['Find a row or column that already has three colors. Only one color is missing, so only one color fits.', 'The third row (yellow, blue, green) is missing red, so its last panel is red. Now look at the right-hand column and the second row.', 'The right-hand column has yellow and red, so it still needs green and blue. The second row already has green, so its last panel cannot be green. It must be blue.', 'Keep going one panel at a time. The bottom row, left to right, is blue, yellow, red, green. The answer is BYRG.'],
   },
 ];
 
-/* The first version of the Logic task. An event that still has exactly this gets the new puzzles automatically. */
+/* The first version of the Logic task. An event that still has exactly this gets the new locks automatically. */
 const oldLogic = { title: 'The Three Gates', answer: 'D-RS-YRBG' };
-/* The paper version of the Logic puzzles (same titles and answers, no widget). An unedited copy gets the boards added in place. */
-const paperLogic = { titles: ['The Floor Plan', 'Who Held Which Key', 'The Patrol Route'], solutions: ['ACLGSV', 'TMI-GWB', 'ABCGFJKL'] };
+/* The second version, "The Missing Map" (floor plan, key grid, patrol route). It was too hard and did not make sense.
+   Any of these three that still has its stock title and answer is swapped, in place, for the matching new lock. */
+const mapLogic = { titles: ['The Floor Plan', 'Who Held Which Key', 'The Patrol Route'], solutions: ['ACLGSV', 'TMI-GWB', 'ABCGFJKL'] };
 
 /* The Fun sector is an arcade of three cabinets. Each game shows its code when you win and fills the answer box.
    1 smash: whack the glitches   2 paddle: a game of Pong the AI wants to lose   3 slide: a sliding tile puzzle with its last message */
@@ -114,4 +114,4 @@ const fun = [
 /* The first Fun task (the Echo memory game). An unedited copy is swapped for the arcade automatically. */
 const oldFun = { title: 'Echo', answer: 'BYRGRBYG' };
 
-module.exports = { sectorTasks: { science, logic, fun }, oldScience, oldLogic, paperLogic, oldFun };
+module.exports = { sectorTasks: { science, logic, fun }, oldScience, oldLogic, mapLogic, oldFun };
