@@ -109,6 +109,7 @@ async function main() {
 
   /* ---------- Public API ---------- */
   app.get('/api/sky', rateLimit({ windowMs: 10 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false }), require('./sky.js'));
+  app.get('/api/iss', rateLimit({ windowMs: 10 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false }), require('./iss.js'));
   app.get('/api/content', wrap(async (req, res) => {
     const [allEvents, team, faq] = await Promise.all(['events', 'team', 'faq'].map((c) => C[c].find().sort(sortOrder).toArray()));
     const events = allEvents.filter((e) => e.published !== false);
