@@ -539,13 +539,9 @@
     if (wk > 0.55) { x.fillStyle = 'rgba(255,255,255,.85)'; for (let a = 0; a < W; a += 12) if (Math.sin(a * 0.011 + T * 0.7) > 0.82 && n(a + Math.floor(T * 3)) > 0.35) x.fillRect(a, wave(a, sea, T) - 3, 6, 2); }
   }
 
-  /* ---- the little "live" note in the sky: holiday greeting, wind, the ISS ---- */
-  const chip = document.createElement('div'); chip.className = 'sky-live'; chip.hidden = true; chip.setAttribute('aria-live', 'off');
-  const chipCss = document.createElement('style');
-  chipCss.textContent = '.sky-live{position:absolute;left:12px;z-index:3;max-width:min(300px,calc(100vw - 24px));font:600 .76rem/1.4 "Atkinson Hyperlegible",system-ui,sans-serif;color:#eaf6ff;text-shadow:0 1px 0 rgba(0,0,0,.55),0 0 6px rgba(0,0,0,.35);pointer-events:none}.sky-live[hidden]{display:none}.sky-live b{display:block;color:#ffd166;font-size:.84rem}.sky-live span{display:block}';
-  document.head.append(chipCss); document.body.append(chip);
+  /* ---- the "live" lines: holiday greeting, season, wind, the ISS. Shown inside the "i" panel. ---- */
+  const chip = document.createElement('div'); chip.className = 'sky-now';
   let chipKey = '';
-  const hmLocal = (ms) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: here.tz || undefined, hour: 'numeric', minute: '2-digit' }).format(ms); } catch (e) { return ''; } };
   function chipLines() {
     const lines = [], now = clock.now(), hol = holidaysAt(now).list;
     if (hol.length) lines.push(['b', hol.slice(0, 2).map((h) => HOLIDAYS[h]).join(' ')]);
@@ -560,7 +556,6 @@
     const list = issFake ? [issFake] : iss ? iss.passes : [], cur = list.find((p) => now >= p.rise && now <= p.set && (p.visible || p === issFake));
     const dn = (a) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(a / 45) % 8];
     if (cur) lines.push(['span', 'The space station is crossing the sky now: ' + dn(cur.riseAz) + ' to ' + dn(cur.setAz) + '!']);
-    else { const nx = list.find((p) => p.visible && p.rise > now && p.rise - now < 40 * 36e5); if (nx) { const sameDay = Math.floor((nx.rise + zoneOffset(nx.rise)) / DAYMS) === Math.floor((now + zoneOffset(now)) / DAYMS); lines.push(['span', 'Space station: ' + (sameDay ? 'tonight' : 'tomorrow') + ' ' + hmLocal(nx.rise) + ', ' + Math.max(1, Math.round((nx.set - nx.rise) / 6e4)) + ' min, up to ' + nx.maxAlt + '° (' + dn(nx.riseAz) + ' to ' + dn(nx.setAz) + ')']); } }
     return lines;
   }
   function updateChip() {
@@ -569,7 +564,6 @@
     chip.replaceChildren(...lines.map(([tag, text]) => { const e = document.createElement(tag); e.textContent = text; return e; }));
   }
   setInterval(() => { if (!document.hidden) updateChip(); }, 1000);
-  function placeChip(level, sea) { const show = level !== null && sea > 70 && chip.childElementCount > 0; chip.hidden = !show; if (show) chip.style.top = Math.max(92, level - 150) + 'px'; }
 
   function cloud(a, b, s) {
     for (const [i, j, w, h] of PUFF) R(Math.round(a + i * s), Math.round(b + j * s), w * s, h * s, rgbStr(pal.cloud[0]));
@@ -692,16 +686,18 @@
 .sky-info{position:fixed;left:14px;z-index:6;width:min(300px,calc(100vw - 28px));overflow:auto;padding:12px 14px 12px;background:rgba(8,28,48,.92);border:2px solid rgba(207,238,255,.35);border-radius:16px;color:#e8f4ff;font:.82rem/1.45 system-ui,sans-serif;box-shadow:0 8px 22px rgba(0,0,0,.4)}
 .sky-info h3{margin:0 28px 6px 0;font:600 1rem "Pixelify Sans",system-ui,sans-serif;color:#ffd166}.sky-info p{margin:0 0 8px}.sky-info b{color:#cfeeff}
 .sky-lapse{display:block;margin:2px 0 8px;padding:6px 12px;border-radius:999px;border:2px solid rgba(207,238,255,.5);background:rgba(255,255,255,.1);color:#e8f4ff;font:600 .8rem system-ui,sans-serif;cursor:pointer}.sky-lapse:hover,.sky-lapse[aria-pressed=true]{background:#1d4f7a}.sky-lapse:focus-visible{outline:2px solid #ffd166;outline-offset:2px}.sky-note{margin:0}
+.sky-now{margin:0 0 8px}.sky-now b,.sky-now span{display:block}.sky-now b{color:#ffd166}.sky-info [hidden]{display:none}
 .sky-x{position:absolute;top:8px;right:8px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;font:600 16px/1 system-ui;cursor:pointer;padding:0}.sky-x:hover{background:rgba(255,255,255,.25)}`;
   document.head.append(css);
   const iBtn = el('button', 'sky-i', 'i'), info = el('div', 'sky-info');
-  iBtn.type = 'button'; iBtn.hidden = true; iBtn.setAttribute('aria-label', 'What are these stars? Show constellations'); iBtn.setAttribute('aria-expanded', 'false'); iBtn.setAttribute('aria-controls', 'sky-info');
-  info.id = 'sky-info'; info.hidden = true; info.setAttribute('role', 'region'); info.setAttribute('aria-label', 'About the night sky');
-  const xBtn = el('button', 'sky-x', '\u00d7'); xBtn.type = 'button'; xBtn.setAttribute('aria-label', 'Close this panel (the constellations stay up)');
+  iBtn.type = 'button'; iBtn.hidden = true; iBtn.setAttribute('aria-label', 'About the sky right now'); iBtn.setAttribute('aria-expanded', 'false'); iBtn.setAttribute('aria-controls', 'sky-info');
+  info.id = 'sky-info'; info.hidden = true; info.setAttribute('role', 'region'); info.setAttribute('aria-label', 'About the sky');
+  const xBtn = el('button', 'sky-x', '\u00d7'); xBtn.type = 'button'; xBtn.setAttribute('aria-label', 'Close this panel');
   const infoNow = el('p'), infoWhy = el('p');
   const lapseBtn = el('button', 'sky-lapse', 'Watch the sky turn'); lapseBtn.type = 'button'; lapseBtn.setAttribute('aria-pressed', 'false');
   infoWhy.innerHTML = 'The lines join real stars into <b>constellations</b>, patterns people have drawn for thousands of years. The stars in each one are really very far apart. They rise and set because <b>Earth spins</b> (15\u00b0 every hour), and the whole sky also slides about 1\u00b0 a night as Earth orbits the Sun, which is why winter and summer skies look different.';
-  info.append(el('h3', '', 'Tonight\u2019s sky'), xBtn, infoNow, infoWhy, lapseBtn, el('p', 'sky-note', 'This view looks toward the equator, so some northern or southern constellations sit off the edge of the screen.'));
+  const infoTitle = el('h3'), skyNote = el('p', 'sky-note', 'This view looks toward the equator, so some northern or southern constellations sit off the edge of the screen.');
+  info.append(infoTitle, xBtn, chip, infoNow, infoWhy, lapseBtn, skyNote);
   document.body.append(iBtn, info);
   /* "Watch the sky turn": runs the clock fast so Earth's spin visibly carries the stars (and the Moon) across the sky,
      then puts the real time back exactly where it would have been */
@@ -726,11 +722,15 @@
   const hideBtn = el('button', 'sky-lapse', 'Hide constellations'); hideBtn.type = 'button';
   hideBtn.onclick = () => { setConst(false); iBtn.focus(); };
   lapseBtn.after(hideBtn);
-  iBtn.onclick = () => { if (infoOpen) setPanel(false); else { setConst(true); setPanel(true); } };
+  iBtn.onclick = () => { if (infoOpen) setPanel(false); else { if (isNight) setConst(true); updateChip(); setPanel(true); } };
   xBtn.onclick = () => { setPanel(false); iBtn.focus(); };
   try { if (localStorage.getItem(KEY)) constOn = true; } catch (e) { /* ignore */ }
-  let shownNames = '', infoOpen = false;
-  function skyUI(show, sea) {
+  let shownNames = '', infoOpen = false, isNight = false;
+  function skyUI(show, sea, night) {
+    isNight = night;
+    const stars = night || !!lapse; /* keep the controls while the time lapse runs on into daylight */
+    for (const e of [infoNow, infoWhy, lapseBtn, hideBtn, skyNote]) e.hidden = !stars;
+    infoTitle.textContent = stars ? 'Tonight\u2019s sky' : 'Right now';
     iBtn.hidden = !show;
     if (!show) { if (infoOpen) setPanel(false); return; }
     info.hidden = !infoOpen;
@@ -797,8 +797,7 @@
     placeBuoys(level);
     const sea = level === null ? -60 : level - scrollY; /* follows the real scroll, so it stays glued to the text */
     document.body.classList.toggle('at-surface', sea > 70);
-    placeChip(level, sea);
-    skyUI(sea > 70 && sm(-5, -16, sunAlt) > 0.3, sea); /* the i only exists at night, with the sky in view */
+    skyUI(sea > 70, sea, sm(-5, -16, sunAlt) > 0.3); /* the i shows whenever the sky is in view */
     if (sea > -12) surface(sea, T);
     x.save();
     x.beginPath(); x.moveTo(0, wave(0, sea, T));
