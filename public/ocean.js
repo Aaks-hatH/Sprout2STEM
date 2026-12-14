@@ -296,6 +296,261 @@
   }
   const CLOUDS = [[0.08, 0.02, 20], [0.56, 0.01, 12], [0.38, 0.34, 15], [-0.07, 0.4, 11], [0.86, 0.45, 14], [0.22, 0.15, 13], [0.72, 0.2, 18], [0.47, 0.5, 10], [0.94, 0.05, 16], [0.14, 0.52, 12], [0.64, 0.42, 17], [0.31, 0.04, 22], [0.78, 0.55, 11], [0.02, 0.24, 19]];
 
+  /* =====================================================================================================
+     LIVE EXTRAS: real wind, the International Space Station, seasons and holidays.
+     Everything is worked out from the visitor's real place and date (the same clock as the sun and moon).
+     Preview any of it with ?season=winter|spring|summer|autumn|none  ?holiday=halloween|none (see HOLIDAYS)
+     ?wind=40&winddir=270 (km/h, and the compass direction it blows FROM)  ?iss=demo (a fake flyover now)  ?iss=off
+     ===================================================================================================== */
+  const DIRS16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  const compass = (deg) => DIRS16[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
+  const DAYMS = 864e5, still0 = still;
+  let curT = 0, waveAmp = 1, cloudDrift = 0, lastCloudT = 0;
+
+  /* ---- wind: from /api/sky (Open-Meteo), or ?wind= / SkyClock.setWind for a preview ---- */
+  let windOver = param('wind') !== null && Number.isFinite(+param('wind')) ? { speed: +param('wind'), dir: param('winddir') !== null && Number.isFinite(+param('winddir')) ? +param('winddir') : 270 } : null;
+  const windNow = () => windOver || (weather && Number.isFinite(weather.wind) ? { speed: weather.wind, dir: Number.isFinite(weather.windDir) ? weather.windDir : 270 } : null);
+  const windK = () => { const w = windNow(); return w ? Math.min(1.6, w.speed / 40) : 0; }; /* 0 calm .. 1 = 40 km/h (a strong breeze) .. 1.6 gale */
+  /* which way the air moves across the screen: the view faces the equator, so for the north the west is on the right */
+  const windVx = () => { const w = windNow(); return w ? Math.sin(w.dir * rad) * (here.lat < 0 ? -1 : 1) : 0; };
+  const miles = /^en-(US|LR|MM)\b/i.test(navigator.language || '');
+  const temp = () => (weather && Number.isFinite(weather.temp) ? weather.temp : null);
+
+  /* ---- the ISS: /api/iss gives its next passes with a 10-second track; here we replay the track against the clock ---- */
+  let iss = null, issFake = null;
+  async function loadIss() {
+    if (param('iss') === 'off') return;
+    if (param('iss') === 'demo') return fakeIss(true);
+    try {
+      const d = await (await fetch('/api/iss?lat=' + here.lat + '&lon=' + here.lon, { headers: { Accept: 'application/json' } })).json();
+      iss = d && Array.isArray(d.passes) ? d : null;
+    } catch (e) { /* static hosting or offline: no station */ }
+  }
+  function fakeIss(on) { /* a flyover that is happening right now, NW over the top to the SE, for demos */
+    if (!on) { issFake = null; return; }
+    const t0 = clock.now() - 10e3, track = [];
+    for (let s = 0; s <= 300; s += 5) { const u = s / 300; track.push([t0 + s * 1e3, 72 * Math.pow(Math.sin(Math.PI * u), 0.85), 315 - 180 * u, 1]); }
+    issFake = { rise: t0, peak: t0 + 150e3, set: t0 + 300e3, maxAlt: 72, riseAz: 315, peakAz: 225, setAz: 135, visible: true, track };
+  }
+  function issAt(ms) { /* { alt, az (compass), vis } on whichever pass is under way, else null */
+    const list = issFake ? [issFake] : iss ? iss.passes : [];
+    for (const p of list) {
+      if (ms < p.rise || ms > p.set) continue;
+      const tr = p.track; let i = 0; while (i < tr.length - 2 && tr[i + 1][0] <= ms) i++;
+      const a = tr[i], b = tr[Math.min(i + 1, tr.length - 1)], u = b[0] === a[0] ? 0 : Math.max(0, Math.min(1, (ms - a[0]) / (b[0] - a[0])));
+      const dz = ((b[2] - a[2] + 540) % 360) - 180;
+      return { alt: lerp(a[1], b[1], u), az: (a[2] + dz * u + 360) % 360, vis: !!a[3] };
+    }
+    return null;
+  }
+  function drawIss(px, py, s, T, a) {
+    x.save(); x.globalAlpha *= a;
+    x.globalCompositeOperation = 'lighter'; glow(px, py, 26 * s, '255,244,200', 0.45 + 0.2 * Math.sin(T * 5)); x.globalCompositeOperation = 'source-over';
+    const q = 2.2 * s; x.translate(Math.round(px), Math.round(py)); x.scale(q, q);
+    R(-1.5, -0.5, 3, 1, '#ffffff'); R(-8, -3, 5, 6, '#9fd0ff'); R(-8, -1, 5, 2, '#dff0ff'); R(3, -3, 5, 6, '#9fd0ff'); R(3, -1, 5, 2, '#dff0ff'); R(-0.5, -2, 1, 4, '#fff6d8');
+    x.restore();
+  }
+  function drawIssNow(sea, top, bu, T) {
+    const now = clock.now(), s0 = issAt(now); if (!s0 || !(s0.vis || issFake) || s0.alt <= 0) return;
+    const azs = (a) => ((a - 180 + 540) % 360) - 180; /* compass -> the south-based azimuth place() uses */
+    for (let k = 7; k >= 1; k--) { const t = issAt(now - k * 4e3); if (t && t.alt > 0) { const [tx, ty] = place({ az: azs(t.az), alt: t.alt }, sea, top, 6); x.globalAlpha = 0.09 * (8 - k); R(tx + 3, ty + 3, 3, 3, '#fff6d8'); } }
+    x.globalAlpha = 1;
+    const [ix, iy] = place({ az: azs(s0.az), alt: s0.alt }, sea, top, 14 * bu);
+    drawIss(ix + 7 * bu, iy + 7 * bu, bu, T, Math.max(0.35, 1 - Math.max(0, cover() - 0.5) * 1.2));
+  }
+
+  /* ---- seasons: from the real date at the visitor's place; flipped south of the equator ---- */
+  const SEASONS = ['winter', 'spring', 'summer', 'autumn'];
+  let seasonOver = SEASONS.includes(param('season')) || param('season') === 'none' ? param('season') : null;
+  const localDate = (ms) => new Date(ms + zoneOffset(ms)); /* read with the getUTC* methods */
+  function seasonAt(ms) {
+    if (seasonOver) return seasonOver;
+    if (Math.abs(here.lat) < 15) return 'tropical'; /* no real winter or autumn near the equator */
+    const d = localDate(ms), md = (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+    const s = md >= 1221 || md < 320 ? 'winter' : md < 621 ? 'spring' : md < 922 ? 'summer' : 'autumn';
+    return here.lat < 0 ? { winter: 'summer', spring: 'autumn', summer: 'winter', autumn: 'spring' }[s] : s;
+  }
+  const cold = () => (seasonOver ? true : temp() === null ? true : temp() <= 3); /* winter looks only turn icy when it really is cold */
+
+  /* ---- holidays: by the local date. Moving ones come from the browser's own calendars (Hebrew, Chinese, Islamic) ---- */
+  const HOLIDAYS = {
+    newyear: "Happy New Year!", lunarny: 'Happy Lunar New Year!', valentine: "Happy Valentine's Day!", piday: 'Happy Pi Day! 3.14159265358979...', stpat: "Happy St. Patrick's Day!",
+    easter: 'Happy Easter!', july4: 'Happy 4th of July!', halloween: 'Happy Halloween!', diwali: 'Happy Diwali!', hanukkah: 'Happy Hanukkah!', ramadan: 'Ramadan Mubarak', eid: 'Eid Mubarak!', christmas: 'Merry Christmas!',
+  };
+  const DIWALI = { 2025: [9, 20], 2026: [10, 8], 2027: [9, 29], 2028: [9, 17], 2029: [10, 5] }; /* [month index, day] of the main day, from published calendars */
+  let holidayOver = Object.hasOwn(HOLIDAYS, param('holiday')) || param('holiday') === 'none' ? param('holiday') : null, holidayCache = { key: '', list: [], candles: 0 };
+  const calParts = (utcMs, cal) => {
+    try {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-u-ca-' + cal, { timeZone: 'UTC', month: 'numeric', day: 'numeric' }).formatToParts(utcMs).map((q) => [q.type, q.value]));
+      return /^\d+$/.test(p.month) && /^\d+$/.test(p.day) ? { m: +p.month, d: +p.day } : null;
+    } catch (e) { return null; }
+  };
+  const easterUTC = (y) => { const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), mo = Math.floor((h + l - 7 * m + 114) / 31), da = ((h + l - 7 * m + 114) % 31) + 1; return Date.UTC(y, mo - 1, da); };
+  const inUS = () => /^America\//.test(here.tz || '') ? here.lat > 17 && here.lat < 72 && here.lon < -64 && here.lon > -170 : !here.tz && here.lat > 24 && here.lat < 50 && here.lon < -66 && here.lon > -125;
+  function holidaysAt(ms) { /* -> { list: [ids], candles } */
+    if (holidayOver) return holidayOver === 'none' ? { list: [], candles: 0 } : { list: [holidayOver], candles: holidayOver === 'hanukkah' ? 4 : 0 };
+    const d = localDate(ms), y = d.getUTCFullYear(), mo = d.getUTCMonth(), da = d.getUTCDate(), key = y + '-' + mo + '-' + da + (inUS() ? 'u' : '');
+    if (holidayCache.key === key) return holidayCache;
+    const list = [], day = Date.UTC(y, mo, da, 12), md = (mo + 1) * 100 + da;
+    let candles = 0;
+    if (md === 1231 || md === 101) list.push('newyear');
+    if (md === 213 || md === 214) list.push('valentine');
+    if (md === 314) list.push('piday');
+    if (md === 316 || md === 317) list.push('stpat');
+    if (md >= 1024 && md <= 1031) list.push('halloween');
+    if (md >= 1218 && md <= 1226) list.push('christmas');
+    if (inUS() && (md === 703 || md === 704)) list.push('july4');
+    const ea = easterUTC(y); if (day >= ea - 2 * DAYMS && day <= ea + DAYMS) list.push('easter');
+    const dw = DIWALI[y]; if (dw && Math.abs(day - Date.UTC(y, dw[0], dw[1], 12)) <= DAYMS) list.push('diwali');
+    const ch = calParts(day, 'chinese'); if (ch && ch.m === 1 && ch.d <= 15) list.push('lunarny');
+    const isl = calParts(day, 'islamic-umalqura'); if (isl) { if (isl.m === 9) list.push('ramadan'); if ((isl.m === 10 && isl.d <= 3) || (isl.m === 12 && isl.d >= 10 && isl.d <= 13)) list.push('eid'); }
+    for (let k = 0; k < 8; k++) { const h = calParts(day - k * DAYMS, 'hebrew'); if (h && h.m === 3 && h.d === 25) { list.push('hanukkah'); candles = k + 1; break; } } /* 25 Kislev is the first night */
+    holidayCache = { key, list, candles };
+    return holidayCache;
+  }
+
+  /* ---- little helpers for drawing ---- */
+  const BIT = { /* tiny bitmaps, '1' = pixel */
+    heart: ['0110110', '1111111', '1111111', '0111110', '0011100', '0001000'],
+    clover: ['01010', '11111', '01110', '11111', '01010', '00100'],
+    leaf: ['00110', '01111', '11110', '01100'],
+  };
+  function bit(map, px, py, s, col) { map.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '1') R(px + i * s, py + j * s, s, s, col); }); }
+  const flake = (i, T, sea, w, spd, sway, drift) => [wrap(n(i * 3 + 701) * W + Math.sin(T * 0.8 + i) * sway + T * drift, W + 20) - 10, wrap(n(i * 3 + 702) * sea + T * spd * (0.6 + n(i * 3 + 703) * 0.8), Math.max(1, sea))];
+  const COLORS = ['255,120,120', '255,210,110', '140,255,170', '120,200,255', '230,150,255', '255,255,255'];
+  function fireworks(sea, T) {
+    x.save(); x.globalCompositeOperation = 'lighter';
+    for (let b = 0; b < 4; b++) {
+      const per = 3.4, tt = T + b * 0.9 + n(b + 900) * 3, cyc = Math.floor(tt / per), ph = (tt % per) / per; if (ph > 0.78) continue;
+      const t = ph / 0.78, cx = (0.1 + 0.8 * n(cyc * 7 + b + 910)) * W, cy = sea * (0.12 + 0.42 * n(cyc * 5 + b + 930)), col = COLORS[(cyc + b) % COLORS.length], r = 14 + 78 * (1 - Math.pow(1 - t, 2));
+      if (t < 0.07) glow(cx, cy, 60, col, 0.5 * (1 - t / 0.07));
+      for (let j = 0; j < 20; j++) { const an = (j / 20) * Math.PI * 2 + b, px = cx + Math.cos(an) * r, py = cy + Math.sin(an) * r + t * t * 34; R(px, py, 3, 3, rgba(col, Math.pow(1 - t, 1.4) * 0.95)); R(px - Math.cos(an) * 7, py - Math.sin(an) * 7 - t * t * 8, 2, 2, rgba(col, Math.pow(1 - t, 1.6) * 0.5)); }
+    }
+    x.restore();
+  }
+  function lanterns(sea, T, col) {
+    x.save();
+    for (let i = 0; i < (W < 600 ? 5 : 9); i++) {
+      const rise = wrap(T * (6 + n(i + 950) * 6) + n(i + 951) * sea, sea * 0.92), px = n(i + 952) * W + Math.sin(T * 0.5 + i) * 16, py = sea - rise, a = Math.min(1, rise / 40) * Math.min(1, (sea * 0.92 - rise) / 60);
+      x.globalAlpha = a; x.globalCompositeOperation = 'lighter'; glow(px + 5, py + 6, 34, col, 0.5); x.globalCompositeOperation = 'source-over';
+      R(px + 1, py - 2, 8, 2, '#5a2a10'); R(px, py, 10, 11, rgba(col, 0.95)); R(px + 3, py + 2, 4, 7, 'rgba(255,255,220,.8)'); R(px + 1, py + 11, 8, 2, '#5a2a10'); R(px + 4, py + 13, 2, 4, '#e8c35a');
+    }
+    x.restore();
+  }
+  function bats(sea, T) {
+    for (let i = 0; i < 5; i++) {
+      const sp = 22 + n(i + 960) * 22, px = wrap(T * sp + n(i + 961) * W, W + 80) - 40, py = sea * (0.12 + 0.4 * n(i + 962)) + Math.sin(T * 1.7 + i * 2) * 14, fl = Math.sin(T * 14 + i * 3) > 0;
+      R(px, py, 4, 3, '#150c24'); R(px + 1, py - 1, 1, 1, '#150c24'); R(px + 2, py - 1, 1, 1, '#150c24');
+      if (fl) { R(px - 5, py - 3, 5, 2, '#150c24'); R(px + 4, py - 3, 5, 2, '#150c24'); } else { R(px - 5, py + 1, 5, 2, '#150c24'); R(px + 4, py + 1, 5, 2, '#150c24'); }
+    }
+  }
+  function sleigh(sea, T) {
+    const per = 50, p = (T % per) / per; if (p > 0.9) return;
+    const k = p / 0.9, px = -150 + k * (W + 300), py = sea * 0.26 + Math.sin(k * 7) * 16, s = 2.4, c = 'rgba(255,226,160,.95)', bob = Math.sin(T * 9);
+    x.save(); x.translate(Math.round(px), Math.round(py)); x.scale(s, s);
+    R(0, 0, 13, 4, c); R(-1, -2, 2, 3, c); R(0, 5, 15, 1, c); R(13, -1, 1, 2, c); /* the sleigh */
+    R(2, -3, 4, 3, '#ff5a5a');
+    for (let d = 0; d < 3; d++) { const dx = 20 + d * 12, up = Math.round(Math.sin(T * 9 + d)) ; R(dx, 1 + up, 7, 3, c); R(dx + 1, 4 + up, 1, 2, c); R(dx + 5, 4 + up + (bob > 0 ? 0 : 1), 1, 2, c); R(dx + 7, -1 + up, 3, 3, c); R(dx + 8, -4 + up, 1, 3, c); R(dx + 10, -4 + up, 1, 2, c); R(dx - 4, 2 + up, 4, 1, 'rgba(255,226,160,.5)'); }
+    x.restore();
+  }
+  function skyFx(sea, top, T) {
+    if (still0) return;
+    const season = seasonAt(clock.now()), hol = holidaysAt(clock.now()).list, vx = windVx(), wk = windK(), drift = (windNow() ? vx * (8 + 60 * wk) : 6);
+    const night = dark > 0.25 || holidayOver || seasonOver;
+    x.save();
+    if (season === 'spring') for (let i = 0; i < W / 34; i++) { const [px, py] = flake(i, T, sea, 4, 20, 26, drift); R(px, py, 4, 3, i % 3 ? '#f7b6c8' : '#ffe0e8'); R(px + 1, py - 1, 2, 1, '#f08fae'); }
+    if (season === 'autumn') for (let i = 0; i < W / 30; i++) { const [px, py] = flake(i, T, sea, 5, 34, 36, drift * 1.3); const c = ['#d9531e', '#f0a020', '#b33a1a', '#e8c24a'][i % 4]; bit(BIT.leaf, px, py + Math.sin(T * 3 + i) * 2, 2, c); }
+    if (season === 'winter' && cold() && !snowing()) for (let i = 0; i < W / 70; i++) { const [px, py] = flake(i, T, sea, 3, 22, 18, drift * 0.6); R(px, py, 3, 3, 'rgba(255,255,255,.85)'); }
+    if ((season === 'summer' || season === 'tropical') && dark > 0.35) for (let i = 0; i < W / 36; i++) {
+      const px = n(i + 800) * W + Math.sin(T * 0.6 + i * 2) * 30, py = sea - 14 - n(i + 801) * Math.min(150, sea * 0.4) + Math.sin(T * 0.9 + i) * 10, b = Math.pow(Math.max(0, Math.sin(T * 1.6 + i * 5)), 3);
+      x.globalCompositeOperation = 'lighter'; glow(px, py, 14, '210,255,110', 0.55 * b * dark); x.globalCompositeOperation = 'source-over'; R(px, py, 2, 2, rgba('240,255,150', 0.25 + 0.7 * b));
+    }
+    if ((season === 'summer' || season === 'spring' || season === 'tropical') && dark < 0.3 && !raining()) for (let i = 0; i < 3; i++) { /* gulls */
+      const px = wrap(T * (16 + i * 4) * (i % 2 ? -1 : 1) + n(i + 820) * W, W + 60) - 30, py = sea * (0.2 + 0.18 * i) + Math.sin(T * 0.7 + i) * 8, f = Math.sin(T * 5 + i * 2) > 0 ? 2 : -1;
+      const g = 'rgba(255,255,255,.9)'; R(px - 7, py + f, 4, 2, g); R(px - 3, py, 3, 2, g); R(px, py - 1 + 1, 3, 2, g); R(px + 3, py, 3, 2, g); R(px + 6, py + f, 4, 2, g);
+    }
+    for (const h of hol) {
+      if (h === 'newyear' || h === 'july4' || h === 'lunarny') if (night) fireworks(sea, T);
+      if (h === 'lunarny') lanterns(sea, T, '255,70,50');
+      if (h === 'ramadan' || h === 'eid' || h === 'diwali') lanterns(sea, T, h === 'diwali' ? '255,150,40' : '255,205,90');
+      if (h === 'eid' && night) fireworks(sea, T);
+      if (h === 'valentine') for (let i = 0; i < W / 70; i++) { const px = n(i + 840) * W + Math.sin(T * 0.9 + i) * 18, rise = wrap(T * (14 + n(i + 841) * 14) + n(i + 842) * sea, sea * 0.95); bit(BIT.heart, px, sea - rise, 2 + (i % 2), i % 3 ? '#ff5d8f' : '#ff9ab8'); }
+      if (h === 'stpat') for (let i = 0; i < W / 60; i++) { const [px, py] = flake(i + 40, T, sea, 5, 26, 30, drift); bit(BIT.clover, px, py, 2, i % 2 ? '#3bbf5a' : '#88e07a'); }
+      if (h === 'piday') { x.font = '700 22px "Pixelify Sans", system-ui, sans-serif'; x.textAlign = 'center'; const digs = '3.14159265358979'; for (let i = 0; i < W / 90; i++) { const px = n(i + 860) * W, rise = wrap(T * (12 + n(i + 861) * 10) + n(i + 862) * sea, sea * 0.95), t = i % 4 === 0 ? 'π' : digs.slice(0, 3 + (i % 8)); x.fillStyle = `rgba(255,255,255,${0.35 + 0.5 * (1 - rise / sea)})`; x.fillText(t, px, sea - rise); } }
+      if (h === 'halloween' && night) bats(sea, T);
+      if (h === 'christmas' && night) { const md = (localDate(clock.now()).getUTCMonth() + 1) * 100 + localDate(clock.now()).getUTCDate(); if (md === 1224 || md === 1225 || holidayOver) sleigh(sea, T); }
+    }
+    x.restore();
+  }
+
+  /* ---- things that sit on the boat ---- */
+  function boatExtras() { /* called inside boat()'s scaled drawing space (1 unit = one big pixel); the mast top is at (14, -20) */
+    const T = curT, season = seasonAt(clock.now()), hol = holidaysAt(clock.now()).list, wk = windK(), vx = windVx();
+    /* a pennant that really flies the wind */
+    const len = 2 + Math.round(7 * Math.min(1.2, wk)), dir = Math.abs(vx) < 0.2 ? (windNow() && windNow().dir > 180 ? -1 : 1) : Math.sign(vx);
+    if (wk < 0.06) R(14, -20, 1, 3, '#ffd166');
+    else for (let i = 0; i < len; i++) R(dir > 0 ? 15 + i : 13 - i, -20 + Math.round(Math.sin(T * 7 - i * 0.9) * Math.min(1, wk)), 1, 2 - (i > len / 2 ? 1 : 0), '#ffd166');
+    if (season === 'winter' && cold()) { R(4, -5, 20, 1, '#ffffff'); R(10, -11, 10, 1, '#ffffff'); R(8, -20, 5, 1, '#ffffff'); R(3, -5, 1, 1, '#dff3ff'); R(24, -5, 3, 1, '#dff3ff'); }
+    if (hol.includes('christmas')) [[3, -5], [6, -5], [9, -5], [21, -5], [24, -5], [27, -6], [11, -12], [18, -12], [14, -22], [8, -17], [12, -16]].forEach(([a, b], i) => { R(a, b, 1, 1, ['#ff4d4d', '#4dff88', '#ffd24d', '#4db8ff'][(i + Math.floor(T * 2.2)) % 4]); });
+    if (hol.includes('halloween')) { const f = 0.75 + 0.25 * Math.sin(T * 9); R(4, -9, 1, 1, '#2e7d32'); R(3, -8, 5, 4, '#ff8a1f'); R(4, -7, 1, 1, '#2a1200'); R(6, -7, 1, 1, '#2a1200'); R(4, -5, 3, 1, '#2a1200'); x.globalAlpha = 0.25 * f; R(2, -9, 7, 6, '#ffd070'); x.globalAlpha = 1; }
+    if (hol.includes('valentine')) { R(24, -8, 1, 1, '#ff5d8f'); R(23, -9, 1, 1, '#ff5d8f'); R(25, -9, 1, 1, '#ff5d8f'); }
+    if (hol.includes('stpat')) { R(2, -10, 4, 1, '#27ae60'); R(3, -11, 2, 1, '#27ae60'); R(2, -9, 1, 1, '#27ae60'); R(5, -9, 1, 1, '#27ae60'); }
+  }
+  /* ---- things that float on the water (drawn after the waves, so they sit on the surface) ---- */
+  function waterFx(sea, T) {
+    if (sea > H + 40) return;
+    const season = seasonAt(clock.now()), hol = holidaysAt(clock.now()), wk = windK(), vx = windVx(), sp = windNow() ? vx * (3 + 22 * wk) : 3;
+    const onWave = (px) => wave(px, sea, T);
+    const drifted = (i, sc) => wrap(n(i + 1000) * W + T * sp * sc, W + 100) - 50;
+    x.save();
+    if (season === 'winter' && cold()) for (let i = 0; i < 6; i++) { const w = 26 + n(i + 1010) * 40, px = drifted(i, 0.5), py = onWave(px) - 3; R(px, py - 2, w, 4, '#e9f6fb'); R(px + 3, py - 4, w - 8, 2, '#ffffff'); R(px + 2, py + 2, w - 4, 2, '#a9d4e6'); }
+    if (season === 'autumn') for (let i = 0; i < 9; i++) { const px = drifted(i + 20, 0.9), py = onWave(px) - 1; bit(BIT.leaf, px, py - 4 + Math.sin(T * 2 + i), 2, ['#d9531e', '#f0a020', '#b33a1a'][i % 3]); }
+    if (hol.list.includes('easter')) for (let i = 0; i < 6; i++) { const px = drifted(i + 40, 0.4), py = onWave(px) - 6 + Math.sin(T * 1.5 + i) * 1.5, c = ['#ff8fb1', '#8fd3ff', '#ffe27a', '#a5e89a', '#d9a7ff'][i % 5]; R(px + 1, py, 4, 1, c); R(px, py + 1, 6, 4, c); R(px + 1, py + 5, 4, 1, c); R(px + 1, py + 2, 4, 1, '#ffffff'); }
+    if (hol.list.includes('diwali')) for (let i = 0; i < 8; i++) { const px = drifted(i + 60, 0.35), py = onWave(px) - 3, f = 0.6 + 0.4 * Math.sin(T * 8 + i * 3); x.globalCompositeOperation = 'lighter'; glow(px + 4, py - 5, 22, '255,170,60', 0.5 * f); x.globalCompositeOperation = 'source-over'; R(px, py, 8, 2, '#b5532a'); R(px + 1, py + 2, 6, 1, '#8a3a1c'); R(px + 3, py - 4, 2, 3, '#ffd54a'); R(px + 3, py - 6, 1, 2, '#fff3b0'); }
+    if (hol.list.includes('hanukkah')) { /* a menorah raft: one more candle each night (added right to left), the helper candle in the middle */
+      const lit = Math.min(8, Math.max(0, hol.candles || 0)), px = W * 0.42, py = onWave(px + 27) - 4, order = [8, 7, 6, 5, 3, 2, 1, 0], on = new Set(order.slice(0, lit));
+      R(px - 2, py, 58, 3, '#7a5a2a'); R(px + 20, py - 18, 3, 18, '#c9a43a');
+      for (let i = 0; i < 9; i++) {
+        const cx = px + i * 6, mid = i === 4, h = mid ? 14 : 8; R(cx, py - h, 2, h, '#e9d27a');
+        if (lit > 0 && (mid || on.has(i))) { const f = 0.7 + 0.3 * Math.sin(T * 10 + i * 2); x.globalCompositeOperation = 'lighter'; glow(cx + 1, py - h - 4, 16, '255,190,80', 0.55 * f); x.globalCompositeOperation = 'source-over'; R(cx, py - h - 3, 2, 3, '#ffe27a'); R(cx, py - h - 4, 1, 2, '#fff7c0'); }
+      }
+    }
+    x.restore();
+    /* whitecaps on a windy day */
+    if (wk > 0.55) { x.fillStyle = 'rgba(255,255,255,.85)'; for (let a = 0; a < W; a += 12) if (Math.sin(a * 0.011 + T * 0.7) > 0.82 && n(a + Math.floor(T * 3)) > 0.35) x.fillRect(a, wave(a, sea, T) - 3, 6, 2); }
+  }
+
+  /* ---- the little "live" note in the sky: holiday greeting, wind, the ISS ---- */
+  const chip = document.createElement('div'); chip.className = 'sky-live'; chip.hidden = true; chip.setAttribute('aria-live', 'off');
+  const chipCss = document.createElement('style');
+  chipCss.textContent = '.sky-live{position:absolute;left:12px;z-index:3;max-width:min(300px,calc(100vw - 24px));font:600 .76rem/1.4 "Atkinson Hyperlegible",system-ui,sans-serif;color:#eaf6ff;text-shadow:0 1px 0 rgba(0,0,0,.55),0 0 6px rgba(0,0,0,.35);pointer-events:none}.sky-live[hidden]{display:none}.sky-live b{display:block;color:#ffd166;font-size:.84rem}.sky-live span{display:block}';
+  document.head.append(chipCss); document.body.append(chip);
+  let chipKey = '';
+  const hmLocal = (ms) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: here.tz || undefined, hour: 'numeric', minute: '2-digit' }).format(ms); } catch (e) { return ''; } };
+  function chipLines() {
+    const lines = [], now = clock.now(), hol = holidaysAt(now).list;
+    if (hol.length) lines.push(['b', hol.slice(0, 2).map((h) => HOLIDAYS[h]).join(' ')]);
+    const w = windNow(), t = temp();
+    if (w || t !== null) {
+      const bits = [];
+      if (w) bits.push(w.speed < 2 ? 'Calm air' : 'Wind ' + Math.round(miles ? w.speed * 0.621371 : w.speed) + (miles ? ' mph' : ' km/h') + ' from the ' + compass(w.dir));
+      if (t !== null) bits.push(Math.round(miles ? t * 9 / 5 + 32 : t) + (miles ? '°F' : '°C'));
+      lines.push(['span', bits.join(' · ')]);
+    }
+    const list = issFake ? [issFake] : iss ? iss.passes : [], cur = list.find((p) => now >= p.rise && now <= p.set && (p.visible || p === issFake));
+    const dn = (a) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(a / 45) % 8];
+    if (cur) lines.push(['span', 'The space station is crossing the sky now: ' + dn(cur.riseAz) + ' to ' + dn(cur.setAz) + '!']);
+    else { const nx = list.find((p) => p.visible && p.rise > now && p.rise - now < 40 * 36e5); if (nx) { const sameDay = Math.floor((nx.rise + zoneOffset(nx.rise)) / DAYMS) === Math.floor((now + zoneOffset(now)) / DAYMS); lines.push(['span', 'Space station: ' + (sameDay ? 'tonight' : 'tomorrow') + ' ' + hmLocal(nx.rise) + ', ' + Math.max(1, Math.round((nx.set - nx.rise) / 6e4)) + ' min, up to ' + nx.maxAlt + '° (' + dn(nx.riseAz) + ' to ' + dn(nx.setAz) + ')']); } }
+    return lines;
+  }
+  function updateChip() {
+    const lines = chipLines(), key = JSON.stringify(lines);
+    if (key === chipKey) return; chipKey = key;
+    chip.replaceChildren(...lines.map(([tag, text]) => { const e = document.createElement(tag); e.textContent = text; return e; }));
+  }
+  setInterval(() => { if (!document.hidden) updateChip(); }, 1000);
+  function placeChip(level, sea) { const show = level !== null && sea > 70 && chip.childElementCount > 0; chip.hidden = !show; if (show) chip.style.top = Math.max(92, level - 150) + 'px'; }
+
   function cloud(a, b, s) {
     for (const [i, j, w, h] of PUFF) R(Math.round(a + i * s), Math.round(b + j * s), w * s, h * s, rgbStr(pal.cloud[0]));
     for (const [i, j, w, h] of SHADE) R(a + i * s, b + j * s, w * s, h * s, rgbStr(pal.cloud[1]));
@@ -304,15 +559,16 @@
     x.save(); x.translate(Math.round(a), Math.round(b)); x.scale(s, s);
     for (const [i, j, w, h] of [[0,-5,2,3],[1,-6,3,5],[3,-4,23,3],[4,-1,20,1],[5,0,18,1],[23,-5,4,2],[26,-7,4,1],[25,-6,3,2],[10,-10,10,1],[11,-9,2,5],[17,-9,2,5],[14,-20,1,11]]) R(i, j, w, h, '#0b2436');
     for (const [i, j, w, h] of [[9,-17,5,3],[10,-19,4,2],[8,-16,6,2],[7,-15,3,1]]) R(i, j, w, h, '#ff6f91');
-    R(13, -9, 1, 3, '#9cc9d8'); R(16, -9, 1, 3, '#9cc9d8'); x.restore();
+    R(13, -9, 1, 3, '#9cc9d8'); R(16, -9, 1, 3, '#9cc9d8'); boatExtras(); x.restore();
   }
   /* waterline in page pixels: just above the hero's intro text, so words never straddle it */
   function seaLevel() {
     const hero = document.querySelector('.g-hero'), lead = hero && hero.querySelector('.g-lead');
     return lead ? hero.offsetTop + lead.offsetTop - 34 : null;
   }
-  const wave = (a, sea, T) => sea + Math.sin(a * 0.011 + T * 0.7) * 4 + Math.sin(a * 0.024 - T * 0.3) * 3;
+  const wave = (a, sea, T) => sea + (Math.sin(a * 0.011 + T * 0.7) * 4 + Math.sin(a * 0.024 - T * 0.3) * 3) * waveAmp; /* waveAmp grows with the real wind */
   function surface(sea, T) {
+    { const dt = T - lastCloudT; lastCloudT = T; const v = windVx(), f = windNow() ? (Math.abs(v) < 0.25 ? (v < 0 ? -0.25 : 0.25) : v) * (0.12 + 0.5 * windK()) : 0.25; if (dt > 0 && dt < 0.5) cloudDrift += dt * f; } /* clouds drift the way the real wind blows */
     const g = x.createLinearGradient(0, sea - H * 0.75, 0, sea), [hi, mid, low] = pal.sky.map(rgbStr);
     g.addColorStop(0, hi); g.addColorStop(0.6, mid); g.addColorStop(1, low);
     R(0, 0, W, sea + 8, g);
@@ -337,18 +593,20 @@
       if (astro.sun.alt > -14) { const [sx, sy] = place(astro.sun, sea, top, ss); horizonGlow(sx + ss / 2, sea); drawSun(sx, sy, ss); sunX = sx + ss / 2; }
     }
     x.restore();
+    drawIssNow(sea, top, bu, T);
     const grey = Math.max(0, cover() - 0.55) * 1.5 + (raining() ? 0.2 : 0);
     if (grey > 0) R(0, 0, W, sea + 8, `rgba(${when === 'night' ? '30,36,52' : '150,166,180'},${Math.min(0.62, grey)})`);
     const count = Math.round(1 + cover() * (CLOUDS.length - 1));
     for (const [cx, cy, cs] of CLOUDS.slice(0, W < 600 ? Math.ceil(count * 0.7) : count)) {
       const size = cs * u, span = W + size * 20;
-      cloud(wrap(cx * W + T * cs * 0.25 + size * 20, span) - size * 20, top + cy * seaY + 18, size);
+      cloud(wrap(cx * W + cloudDrift * cs + size * 20, span) - size * 20, top + cy * seaY + 18, size);
     }
-    if (raining()) for (let i = 0; i < W / 9; i++) R(wrap(n(i + 400) * W - T * 60, W), wrap(n(i + 500) * sea + T * 620, Math.max(1, sea)), 2, 14, `rgba(${mixC([70,105,145],[210,235,255],dark).map(Math.round)},${lerp(0.75, 0.55, dark).toFixed(2)})`);
-    if (snowing()) for (let i = 0; i < W / 9; i++) R(wrap(n(i + 400) * W + Math.sin(T + i) * 18, W), wrap(n(i + 500) * sea + T * (30 + n(i) * 30), Math.max(1, sea)), 4, 4, `rgba(${mixC([140,165,195],[255,255,255],dark).map(Math.round)},.9)`);
+    if (raining()) for (let i = 0; i < W / 9; i++) R(wrap(n(i + 400) * W + T * (windNow() ? windVx() * (30 + 180 * windK()) : -60), W), wrap(n(i + 500) * sea + T * 620, Math.max(1, sea)), 2, 14, `rgba(${mixC([70,105,145],[210,235,255],dark).map(Math.round)},${lerp(0.75, 0.55, dark).toFixed(2)})`);
+    if (snowing()) for (let i = 0; i < W / 9; i++) R(wrap(n(i + 400) * W + Math.sin(T + i) * 18 + T * (windNow() ? windVx() * (10 + 90 * windK()) : 0), W), wrap(n(i + 500) * sea + T * (30 + n(i) * 30), Math.max(1, sea)), 4, 4, `rgba(${mixC([140,165,195],[255,255,255],dark).map(Math.round)},.9)`);
     if (foggy()) R(0, 0, W, sea + 8, 'rgba(205,215,224,.45)');
+    skyFx(sea, top, T);
     const bs = Math.max(2.6, Math.min(8, W / 250));
-    boat(W * 0.22, sea + 3 + Math.sin(T * 1.3) * 2, bs);
+    boat(W * 0.22, sea + 3 + Math.sin(T * 1.3) * (2 + 2 * windK()), bs);
     for (let y = 0; y < sea; y += 4) R(0, y, W, 1, 'rgba(10,50,80,.045)');
   }
   let seaY = 0;
@@ -481,6 +739,7 @@
       if (!fake && d.weather && Number.isFinite(d.weather.cloud)) { weather = d.weather; live = true; }
       draw(last);
     } catch (e) { /* static hosting or offline: time zone guess, no weather */ }
+    loadIss();
     skyDone();
   }
   setInterval(() => { if (!document.hidden) loadSky(); }, 15 * 60 * 1000);
@@ -496,11 +755,13 @@
     const k = Math.min(1, depth / Math.max(1, document.documentElement.scrollHeight - innerHeight)), T = still ? 0 : t / 1000;
     const level = seaLevel();
     seaY = level === null ? 0 : level;
+    curT = T; waveAmp += (1 + 0.9 * windK() - waveAmp) * 0.05;
     update();
     document.body.dataset.sky = when;
     placeBuoys(level);
     const sea = level === null ? -60 : level - scrollY; /* follows the real scroll, so it stays glued to the text */
     document.body.classList.toggle('at-surface', sea > 70);
+    placeChip(level, sea);
     skyUI(sea > 70 && sm(-5, -16, sunAlt) > 0.3, sea); /* the i only exists at night, with the sky in view */
     if (sea > -12) surface(sea, T);
     x.save();
@@ -527,6 +788,7 @@
     for (let i = 0; i < W / 40; i++) { const h = 40 + n(i) * 90; for (let y = 0; y < h; y += 4) R(i * 40 + Math.sin(T + i + y / 30) * y / 9, H - y, 5, 5, i % 3 ? '#1d6b55' : '#3fa36a'); }
     x.restore();
     if (sea > -12) { x.strokeStyle = 'rgba(205,240,250,.75)'; x.lineWidth = 2; x.beginPath(); for (let a = 0; a <= W + 12; a += 12) x.lineTo(a, wave(a, sea, T)); x.stroke(); }
+    if (sea > -12) waterFx(sea, T);
     meter.textContent = Math.max(0, Math.round((depth - seaY) / 2)) + ' m';
   }
   function size() { W = innerWidth; H = innerHeight; c.width = W / 2; c.height = H / 2; x.setTransform(0.5, 0, 0, 0.5, 0, 0); draw(last); }
@@ -547,6 +809,15 @@
     setWeather: (name) => { fake = Object.hasOwn(PREVIEW, name) ? PREVIEW[name] : null; weather = fake; },
     astronomy: (ms, loc = here) => astronomy(ms, loc),
     /* every constellation star as a sky position for a place and moment (az 0 = south, positive = west; alt in degrees) */
+    /* live extras, for the demo page and the console */
+    seasonNow: () => seasonAt(clock.now()),
+    setSeason: (name) => { seasonOver = SEASONS.includes(name) || name === 'none' ? name : null; },
+    holidayNow: () => holidaysAt(clock.now()).list,
+    holidays: Object.keys(HOLIDAYS),
+    setHoliday: (name) => { holidayOver = Object.hasOwn(HOLIDAYS, name) || name === 'none' ? name : null; holidayCache.key = ''; },
+    setWind: (speed, dir = 270) => { windOver = speed == null ? null : { speed: +speed, dir: +dir }; },
+    get wind() { return windNow(); },
+    fakeIss: (on) => { fakeIss(on); },
     constellationData: (ms, loc = here) => { const d = ms / 864e5 - 10957.5; return CONST.map((cn) => ({ name: cn.name, lines: cn.lines, stars: cn.st.map((st) => ({ ...horizontal(d, st, loc), mag: st.mag })) })); },
     zoneOffset,
     info: () => ({ time: clock.now(), astro, when, sunAlt, dark, location: { ...here }, weather: weather && { ...weather, live } }),
