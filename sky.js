@@ -52,13 +52,14 @@ module.exports = async (req, res) => {
     }
     const rlat = Math.round(lat * 10) / 10, rlon = Math.round(lon * 10) / 10;
     const now = await cached(weather, rlat + ',' + rlon, 15 * 6e4, async () => {
-      const w = await json(`https://api.open-meteo.com/v1/forecast?latitude=${rlat}&longitude=${rlon}&current=cloud_cover,weather_code&timezone=auto`);
-      return { cloud: w.current.cloud_cover, code: w.current.weather_code, tz: w.timezone };
+      const w = await json(`https://api.open-meteo.com/v1/forecast?latitude=${rlat}&longitude=${rlon}&current=cloud_cover,weather_code,temperature_2m,wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh&timezone=auto`);
+      const c = w.current, ok = (v) => (Number.isFinite(v) ? v : null);
+      return { cloud: c.cloud_cover, code: c.weather_code, temp: ok(c.temperature_2m), wind: ok(c.wind_speed_10m), windDir: ok(c.wind_direction_10m), tz: w.timezone }; /* wind in km/h, windDir = the compass direction it blows FROM */
     }).catch(() => null); /* no weather still leaves a correct sun and moon */
     res.json({
       lat: name ? Math.round(lat * 100) / 100 : rlat, lon: name ? Math.round(lon * 100) / 100 : rlon,
       ...(name ? { name } : {}), tz: (now && now.tz) || tz,
-      weather: now && { cloud: now.cloud, code: now.code },
+      weather: now && { cloud: now.cloud, code: now.code, temp: now.temp, wind: now.wind, windDir: now.windDir },
     });
   } catch (e) {
     res.json({}); /* the page falls back to the visitor's time zone */
