@@ -72,6 +72,16 @@
     <button id="cycle" aria-pressed="false" title="Step through a whole lunar month, one day at a time">Moon cycle</button>
     <a class="lookLink" href="./look/" title="Use your phone's location and compass to see the sun, moon and constellations where they really are">Look around (phone)</a>
     <button id="mode" title="Switch between the next real sunset and the next full-moon night">Next sunset</button>
+    <label>Season
+      <select id="season"><option value="auto">Real (today)</option><option>winter</option><option>spring</option><option>summer</option><option>autumn</option><option value="none">None</option></select>
+    </label>
+    <label>Holiday
+      <select id="holiday"><option value="auto">Real (today)</option><option value="none">None</option></select>
+    </label>
+    <label>Wind
+      <select id="wind"><option value="auto">Real wind</option><option value="0,270">Calm</option><option value="20,270">Breeze from the west</option><option value="40,90">Windy from the east</option><option value="70,315">Gale from the northwest</option></select>
+    </label>
+    <button id="iss" aria-pressed="false" title="A space station flyover happening right now (real passes show on the home page when they happen where you are)">ISS flyover</button>
     <label>Place
       <select id="place"></select>
     </label>
@@ -175,6 +185,7 @@
     $('phase').textContent = a;
     $('alts').textContent = `${b} · sun ${i.astro.sun.alt.toFixed(0)}° · moon ${i.astro.moon.alt.toFixed(0)}° (${Math.round(i.astro.moon.lit * 100)}% lit)`;
     const w = i.weather; $('wx').textContent = w && w.code != null ? (w.live ? 'Live weather: ' : 'Preview weather: ') + wxName(w.code) + ', ' + w.cloud + '% cloud' + (i.location.name ? ' · ' + i.location.name : '') : 'No live weather (server not reachable): showing a clear sky';
+    { const hl = C.holidayNow(), wd = C.wind; $('wx').textContent += ' \u00b7 season: ' + C.seasonNow() + (hl.length ? ' \u00b7 holiday: ' + hl.join(', ') : '') + (wd ? ' \u00b7 wind ' + Math.round(wd.speed) + ' km/h from ' + Math.round(wd.dir) + '\u00b0' : ''); }
     $('wxmini').textContent = $('wx').textContent;
     const h = $('head'); if (h && !live && !cycle) { const x = ((((t - win.from) % DAY) + DAY) % DAY) / DAY * 600; h.setAttribute('x1', x); h.setAttribute('x2', x); }
     if (h && (live || cycle)) { h.setAttribute('x1', -10); h.setAttribute('x2', -10); }
@@ -189,6 +200,11 @@
   document.querySelectorAll('[data-spd]').forEach((b) => (b.onclick = () => { if (live) { plan(); C.set(win.from); } setLoop(+b.dataset.spd); C.play(); if (+b.dataset.spd <= 12) C.constellations(true); mark(); }));
   $('play').onclick = () => { C.paused ? C.play() : C.pause(); mark(); };
   $('live').onclick = () => setLive(true);
+  C.holidays.forEach((h) => $('holiday').add(new Option(h, h)));
+  $('season').onchange = () => C.setSeason($('season').value === 'auto' ? null : $('season').value);
+  $('holiday').onchange = () => C.setHoliday($('holiday').value === 'auto' ? null : $('holiday').value);
+  $('wind').onchange = () => { const v = $('wind').value; if (v === 'auto') C.setWind(null); else { const [sp, dr] = v.split(','); C.setWind(+sp, +dr); } };
+  $('iss').onclick = () => { const on = $('iss').getAttribute('aria-pressed') !== 'true'; $('iss').setAttribute('aria-pressed', String(on)); if (on) { setLive(true); C.fakeIss(true); } else C.fakeIss(false); };
   $('stars').onclick = () => { C.constellations(!C.constellationsOn); mark(); };
   $('cycle').onclick = () => { if (cycle) { plan(); C.set(win.from); setLoop(perDay); C.play(); } else startCycle(); mark(); };
   $('place').onchange = () => { const p = PLACES[$('place').value]; if (p[1] === null) return; if (p[1] === 'me') return location.assign(location.pathname); $('lat').value = p[1]; $('lon').value = p[2]; relocate({ lat: p[1], lon: p[2], tz: p[3] }); };
