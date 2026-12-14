@@ -321,10 +321,15 @@
   async function loadIss() {
     if (param('iss') === 'off') return;
     if (param('iss') === 'demo') return fakeIss(true);
-    try {
-      const d = await (await fetch('/api/iss?lat=' + here.lat + '&lon=' + here.lon, { headers: { Accept: 'application/json' } })).json();
-      iss = d && Array.isArray(d.passes) ? d : null;
-    } catch (e) { /* static hosting or offline: no station */ }
+    let d = null;
+    try { d = await (await fetch('/api/iss?lat=' + here.lat + '&lon=' + here.lon, { headers: { Accept: 'application/json' } })).json(); } catch (e) { /* no server here */ }
+    if (!d || !Array.isArray(d.passes)) { /* static hosting: work the passes out in the browser instead */
+      try {
+        if (!window.IssCalc) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = '/iss-calc.js'; sc.onload = ok; sc.onerror = no; document.head.append(sc); });
+        d = await window.IssCalc(here.lat, here.lon);
+      } catch (e) { /* offline: no station */ }
+    }
+    iss = d && Array.isArray(d.passes) ? d : null;
   }
   function fakeIss(on) { /* a flyover that is happening right now, NW over the top to the SE, for demos */
     if (!on) { issFake = null; return; }
@@ -453,18 +458,32 @@
     for (let d = 0; d < 3; d++) { const dx = 20 + d * 12, up = Math.round(Math.sin(T * 9 + d)) ; R(dx, 1 + up, 7, 3, c); R(dx + 1, 4 + up, 1, 2, c); R(dx + 5, 4 + up + (bob > 0 ? 0 : 1), 1, 2, c); R(dx + 7, -1 + up, 3, 3, c); R(dx + 8, -4 + up, 1, 3, c); R(dx + 10, -4 + up, 1, 2, c); R(dx - 4, 2 + up, 4, 1, 'rgba(255,226,160,.5)'); }
     x.restore();
   }
-  function skyFx(sea, top, T) {
+  /* the effects are laid out in a fixed-height box whose bottom edge is the waterline, so they scroll with the page
+     instead of squashing and jumping as the waterline moves */
+  function skyFx(seaLevelY, top, T) {
     if (still0) return;
+    const span = Math.max(H, 640);
+    x.save(); x.beginPath(); x.rect(0, 0, W, seaLevelY + 8); x.clip(); x.translate(0, seaLevelY - span);
+    skyFxInner(span, top, T);
+    x.restore();
+  }
+  function heatLightning(sea, T) { /* summer: soft far-off flashes behind the clouds, no thunder */
+    x.save(); x.globalCompositeOperation = 'lighter';
+    for (let b = 0; b < 2; b++) {
+      const per = 8 + b * 3, tt = T + b * 4.1, cyc = Math.floor(tt / per), ph = tt % per; if (ph > 0.6) continue;
+      const f = Math.max(0, Math.sin(ph * 16)) * (1 - ph / 0.6), cx = (0.1 + 0.8 * n(cyc * 3 + b + 970)) * W;
+      glow(cx, sea * 0.78, W * 0.22, '205,215,255', 0.28 * f);
+    }
+    x.restore();
+  }
+  function skyFxInner(sea, top, T) {
     const season = seasonAt(clock.now()), hol = holidaysAt(clock.now()).list, vx = windVx(), wk = windK(), drift = (windNow() ? vx * (8 + 60 * wk) : 6);
     const night = dark > 0.25 || holidayOver || seasonOver;
     x.save();
     if (season === 'spring') for (let i = 0; i < W / 34; i++) { const [px, py] = flake(i, T, sea, 4, 20, 26, drift); R(px, py, 4, 3, i % 3 ? '#f7b6c8' : '#ffe0e8'); R(px + 1, py - 1, 2, 1, '#f08fae'); }
     if (season === 'autumn') for (let i = 0; i < W / 30; i++) { const [px, py] = flake(i, T, sea, 5, 34, 36, drift * 1.3); const c = ['#d9531e', '#f0a020', '#b33a1a', '#e8c24a'][i % 4]; bit(BIT.leaf, px, py + Math.sin(T * 3 + i) * 2, 2, c); }
     if (season === 'winter' && cold() && !snowing()) for (let i = 0; i < W / 70; i++) { const [px, py] = flake(i, T, sea, 3, 22, 18, drift * 0.6); R(px, py, 3, 3, 'rgba(255,255,255,.85)'); }
-    if ((season === 'summer' || season === 'tropical') && dark > 0.35) for (let i = 0; i < W / 36; i++) {
-      const px = n(i + 800) * W + Math.sin(T * 0.6 + i * 2) * 30, py = sea - 14 - n(i + 801) * Math.min(150, sea * 0.4) + Math.sin(T * 0.9 + i) * 10, b = Math.pow(Math.max(0, Math.sin(T * 1.6 + i * 5)), 3);
-      x.globalCompositeOperation = 'lighter'; glow(px, py, 14, '210,255,110', 0.55 * b * dark); x.globalCompositeOperation = 'source-over'; R(px, py, 2, 2, rgba('240,255,150', 0.25 + 0.7 * b));
-    }
+    if ((season === 'summer' || season === 'tropical') && dark > 0.45) heatLightning(sea, T);
     if ((season === 'summer' || season === 'spring' || season === 'tropical') && dark < 0.3 && !raining()) for (let i = 0; i < 3; i++) { /* gulls */
       const px = wrap(T * (16 + i * 4) * (i % 2 ? -1 : 1) + n(i + 820) * W, W + 60) - 30, py = sea * (0.2 + 0.18 * i) + Math.sin(T * 0.7 + i) * 8, f = Math.sin(T * 5 + i * 2) > 0 ? 2 : -1;
       const g = 'rgba(255,255,255,.9)'; R(px - 7, py + f, 4, 2, g); R(px - 3, py, 3, 2, g); R(px, py - 1 + 1, 3, 2, g); R(px + 3, py, 3, 2, g); R(px + 6, py + f, 4, 2, g);
@@ -531,6 +550,7 @@
     const lines = [], now = clock.now(), hol = holidaysAt(now).list;
     if (hol.length) lines.push(['b', hol.slice(0, 2).map((h) => HOLIDAYS[h]).join(' ')]);
     const w = windNow(), t = temp();
+    { const se = seasonAt(now); if (se) lines.push(['span', se[0].toUpperCase() + se.slice(1) + (se === 'tropical' ? ' climate' : ' season')]); }
     if (w || t !== null) {
       const bits = [];
       if (w) bits.push(w.speed < 2 ? 'Calm air' : 'Wind ' + Math.round(miles ? w.speed * 0.621371 : w.speed) + (miles ? ' mph' : ' km/h') + ' from the ' + compass(w.dir));
@@ -725,13 +745,29 @@
   const credit = el('a', 'sky-credit', 'Weather data by Open-Meteo.com');
   credit.href = 'https://open-meteo.com/'; credit.target = '_blank'; credit.rel = 'noopener noreferrer';
   const creditBox = el('div', 'sky-credit-box'); creditBox.append(credit); creditBox.hidden = true; document.body.append(creditBox);
+  /* Same answer as /api/sky, but fetched straight from the browser (both services allow it). Used when there is no server. */
+  async function directSky(ask) {
+    const J = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(5000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+    const nv = (v) => (v !== null && v !== '' && Number.isFinite(+v) ? +v : null);
+    let lat = nv(ask.get('lat')), lon = nv(ask.get('lon')), name, tz;
+    if (lat === null || lon === null) {
+      if (ask.get('place')) { const g = (await J('https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=' + encodeURIComponent(ask.get('place')))).results?.[0]; if (!g) return {}; lat = g.latitude; lon = g.longitude; tz = g.timezone; name = [g.name, g.admin1, g.country].filter(Boolean).join(', '); }
+      else { const r = await J('https://ipwho.is/' + (ask.get('ip') ? encodeURIComponent(ask.get('ip')) : '') + '?fields=success,latitude,longitude'); if (!r.success) return {}; lat = Math.round(r.latitude * 10) / 10; lon = Math.round(r.longitude * 10) / 10; }
+    }
+    const rl = Math.round(lat * 10) / 10, ro = Math.round(lon * 10) / 10;
+    let weather = null;
+    try { const w = await J(`https://api.open-meteo.com/v1/forecast?latitude=${rl}&longitude=${ro}&current=cloud_cover,weather_code,temperature_2m,wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh&timezone=auto`), c = w.current, ok = (v) => (Number.isFinite(v) ? v : null); weather = { cloud: c.cloud_cover, code: c.weather_code, temp: ok(c.temperature_2m), wind: ok(c.wind_speed_10m), windDir: ok(c.wind_direction_10m) }; tz = w.timezone || tz; } catch (e) { /* sun and moon are still right */ }
+    return { lat: name ? Math.round(lat * 100) / 100 : rl, lon: name ? Math.round(lon * 100) / 100 : ro, ...(name ? { name } : {}), tz, weather };
+  }
   async function loadSky() {
     /* the server turns ?place= / ?ip= into a position, and returns the weather and time zone for wherever we are */
     const ask = new URLSearchParams();
     if (explicit) { ask.set('lat', here.lat); ask.set('lon', here.lon); } else for (const k of ['place', 'ip']) if (param(k)) ask.set(k, param(k));
     if (explicit && fake) return skyDone(); /* nothing the server could add */
     try {
-      const d = await (await fetch('/api/sky' + (String(ask) ? '?' + ask : ''), { headers: { Accept: 'application/json' } })).json();
+      let d = null;
+      try { d = await (await fetch('/api/sky' + (String(ask) ? '?' + ask : ''), { headers: { Accept: 'application/json' } })).json(); } catch (e) { /* no server here */ }
+      if (!d || (!Number.isFinite(d.lat) && !(d.weather && Number.isFinite(d.weather.cloud)))) d = await directSky(ask); /* static hosting: ask Open-Meteo straight from the browser */
       const moved = !explicit && Number.isFinite(d.lat) && Number.isFinite(d.lon);
       if (moved) here = { lat: d.lat, lon: d.lon, tz: here.tz };
       if (typeof d.tz === 'string') here.tz = d.tz;
