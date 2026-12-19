@@ -1,0 +1,129 @@
+/* Sprout2STEM holiday decor. Loaded by /xmas.js only while the season is active.
+   No inline styles or data: URIs are needed except the santa hat, so this also works under the admin CSP. */
+
+.xmas-garland,
+.xmas-snow,
+.xmas-wash {
+  position: fixed;
+  left: 0;
+  pointer-events: none;
+}
+
+/* soft warm wash so the lights feel like they light the page */
+.xmas-wash {
+  top: 0;
+  right: 0;
+  height: 130px;
+  z-index: 82;
+  background:
+    radial-gradient(ellipse 38% 100% at 12% 0, rgba(255, 77, 94, 0.16), transparent 70%),
+    radial-gradient(ellipse 38% 100% at 50% 0, rgba(255, 211, 77, 0.13), transparent 70%),
+    radial-gradient(ellipse 38% 100% at 88% 0, rgba(89, 224, 122, 0.14), transparent 70%);
+  animation: xm-wash 6s ease-in-out infinite alternate;
+}
+@keyframes xm-wash {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+.xmas-snow {
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 83;
+}
+
+.xmas-garland {
+  top: 0;
+  z-index: 85;
+  overflow: visible;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.35));
+}
+
+/* pine rope: three strokes layered to read as needles */
+.xm-pine-a { fill: none; stroke: #0c3a20; stroke-width: 9; stroke-linecap: round; }
+.xm-pine-b { fill: none; stroke: #1f6d3b; stroke-width: 7; stroke-dasharray: 2 3; }
+.xm-pine-c { fill: none; stroke: #4fb36b; stroke-width: 3; stroke-dasharray: 1 6; stroke-linecap: round; }
+.xm-wire { stroke: #07210f; stroke-width: 1.4; fill: none; }
+
+/* bulbs */
+.xm-bulb { animation: xm-tw 2.4s ease-in-out infinite; }
+.xm-t1 { animation-duration: 3.1s; animation-delay: -0.9s; }
+.xm-t2 { animation-duration: 1.9s; animation-delay: -1.5s; }
+.xm-t3 { animation-duration: 2.8s; animation-delay: -0.3s; }
+@keyframes xm-tw {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+.xm-halo { opacity: 0.38; }
+.xm-socket { fill: #26382c; }
+.xm-shine { fill: #fff; opacity: 0.6; }
+.c0 .xm-glass, .c0 .xm-halo { fill: #ff4d5e; }
+.c1 .xm-glass, .c1 .xm-halo { fill: #ffd34d; }
+.c2 .xm-glass, .c2 .xm-halo { fill: #59e07a; }
+.c3 .xm-glass, .c3 .xm-halo { fill: #4db8ff; }
+.c4 .xm-glass, .c4 .xm-halo { fill: #fff1c9; }
+
+/* ornaments */
+.xm-leaf { fill: #1f7a3d; stroke: #0c3a20; stroke-width: 0.8; }
+.xm-vein { stroke: #62c07f; stroke-width: 0.8; fill: none; }
+.xm-berry { fill: #e5273f; stroke: #8f0f20; stroke-width: 0.6; }
+.xm-bow { fill: #d62839; stroke: #7d0f1c; stroke-width: 0.9; stroke-linejoin: round; }
+.xm-bow-knot { fill: #b01a2b; stroke: #7d0f1c; stroke-width: 0.9; }
+.xm-cap { fill: #d9b44a; }
+.xm-str { stroke: #d9b44a; stroke-width: 1; }
+
+/* toggle */
+.xmas-toggle {
+  position: fixed;
+  right: 10px;
+  bottom: 110px;
+  z-index: 120;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  line-height: 1;
+  color: #fff;
+  background: rgba(8, 24, 14, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 50%;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: transform 0.2s, border-color 0.2s, opacity 0.2s;
+}
+.xmas-toggle:hover { transform: scale(1.08); border-color: #ffd34d; }
+.xmas-toggle:focus-visible { outline: 2px solid #ffd34d; outline-offset: 2px; }
+.xmas-toggle[aria-pressed="false"] { opacity: 0.6; filter: grayscale(1); }
+
+/* santa hat on the Sprout2STEM logo mark (home page nav) */
+.xmas-on .cp-brand__mark { position: relative; overflow: visible; }
+.xmas-on .cp-brand__mark::after {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: -15px;
+  width: 30px;
+  height: 24px;
+  transform: rotate(-16deg);
+  pointer-events: none;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 24'><path d='M4 19 C5 8 12 2 23 3 C21 6 22 9 26 11 C27 14 27 17 26 19 Z' fill='%23d62839'/><path d='M4 19 C5 8 12 2 23 3' fill='none' stroke='%23ff7a88' stroke-width='1.2' opacity='.6'/><rect x='2' y='16.5' width='26' height='6' rx='3' fill='%23fff'/><circle cx='24.5' cy='4' r='3.6' fill='%23fff'/></svg>") center / contain no-repeat;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
+}
+
+@media (max-width: 640px) {
+  .xmas-toggle { width: 34px; height: 34px; font-size: 16px; bottom: 96px; }
+  .xmas-wash { height: 90px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xm-bulb, .xmas-wash { animation: none; }
+  .xm-bulb { opacity: 1; }
+}
+
+@media print {
+  .xmas-garland, .xmas-snow, .xmas-wash, .xmas-toggle { display: none !important; }
+}
