@@ -497,11 +497,35 @@
       if (h === 'stpat') for (let i = 0; i < W / 60; i++) { const [px, py] = flake(i + 40, T, sea, 5, 26, 30, drift); bit(BIT.clover, px, py, 2, i % 2 ? '#3bbf5a' : '#88e07a'); }
       if (h === 'piday') { x.font = '700 22px "Pixelify Sans", system-ui, sans-serif'; x.textAlign = 'center'; const digs = '3.14159265358979'; for (let i = 0; i < W / 90; i++) { const px = n(i + 860) * W, rise = wrap(T * (12 + n(i + 861) * 10) + n(i + 862) * sea, sea * 0.95), t = i % 4 === 0 ? 'π' : digs.slice(0, 3 + (i % 8)); x.fillStyle = `rgba(255,255,255,${0.35 + 0.5 * (1 - rise / sea)})`; x.fillText(t, px, sea - rise); } }
       if (h === 'halloween' && night) bats(sea, T);
+      if (h === 'christmas') for (let i = 0; i < W / 24; i++) { const [px, py] = flake(i + 300, T, sea, 3, 20, 26, drift), sz = i % 3 ? 2 : 4; R(Math.round(px), Math.round(py), sz, sz, i % 2 ? '#ffffff' : '#dff3ff'); }
       if (h === 'christmas' && night) { const md = (localDate(clock.now()).getUTCMonth() + 1) * 100 + localDate(clock.now()).getUTCDate(); if (md === 1224 || md === 1225 || holidayOver) sleigh(sea, T); }
     }
     x.restore();
   }
 
+  /* ---- celebration hats: the boat's mast and the logo both wear one (the logo's lives in celebrate.css, drawn from these same pictures) ---- */
+  const HAT_PAL = {'r':'#e0263f','R':'#8f1226','w':'#ffffff','W':'#c4d9e8','y':'#ffd24d','Y':'#c9962a','g':'#2fa35a','G':'#1b6b3a','k':'#1a1424','p':'#8a4bd6','b':'#2f6fe0','B':'#1b3f8f','o':'#ff8a1f','s':'#ffb3c9','S':'#ff6f91','n':'#7a4a22','c':'#4db8ff','t':'#2fc4b0','d':'#3a4a40','A':'#ffd24d','C':'#8a4bd6','P':'#ffffff'};
+  const HATS = {
+    christmas: ['.........www.', '......rrrrrww', '....rrrrrrrR.', '...rrrrrrrRR.', '..rrrrrrrrR..', '.wwwwwwwwwww.', '.wwwwwwwwwww.'],
+    halloween: ['.....kk......', '.....kk......', '....kkkk.....', '....kkkk.....', '...kkkkkk....', '...ppppppp...', '..kkkkkkkkk..', '.kkkkkkkkkkk.'],
+    easter: ['..ww....ww..', '.wsw....wsw.', '.wsw....wsw.', '.wsw....wsw.', '..ww....ww..', '.wwwwwwwwww.'],
+    stpat: ['..ggggggg..', '..ggggggg..', '..ggggggg..', '..yyyyyyy..', 'ggggggggggg'],
+    july4: ['..bbbbbbb..', '..bwbbbwb..', '..bbbwbbb..', '..rrrrrrr..', 'rrrrrrrrrrr'],
+    valentine: ['.SS...SS.', 'SssSSSssS', 'SsSSSSSSS', 'SSSSSSSSS', '.SSSSSSS.', '..SSSSS..', '...SSS...', '....S....'],
+    hanukkah: ['...bbbbb...', '.bbbbwbbbb.', 'bbbbwwwbbbb', '.bbbbwbbbb.'],
+    ramadan: ['...ggggg...', '.ggggggggg.', '.ggggggggg.', 'yyyyyyyyyyy'],
+    eid: ['...ggggg...', '.ggggggggg.', '.ggggggggg.', 'yyyyyyyyyyy'],
+    newyear: ['.....P.....', '....AAA....', '...CCCCC...', '..AAAAAAA..', '.CCCCCCCCC.'],
+    lunarny: ['.....P.....', '....AAA....', '...CCCCC...', '..AAAAAAA..', '.CCCCCCCCC.'],
+    diwali: ['.....P.....', '....AAA....', '...CCCCC...', '..AAAAAAA..', '.CCCCCCCCC.'],
+    piday: ['.....P.....', '....AAA....', '...CCCCC...', '..AAAAAAA..', '.CCCCCCCCC.'],
+    party: ['.....P.....', '....AAA....', '...CCCCC...', '..AAAAAAA..', '.CCCCCCCCC.']
+  };
+  const hatFor = (list) => list.length ? (list.find((h) => HATS[h]) || 'party') : null;
+  function drawHat(id, cx, by, flip) { /* art pixels; bottom row sits at by - 1; flip mirrors it so the pom-pom flops downwind */
+    const rows = HATS[id], w = Math.max(...rows.map((r) => r.length)), x0 = cx - (w >> 1);
+    rows.forEach((row, j) => { const at = (i) => (flip ? row[w - 1 - i] : row[i]) || '.'; let i = 0; while (i < w) { const ch = at(i); if (ch === '.') { i++; continue; } let k = i; while (k < w && at(k) === ch) k++; R(x0 + i, by - rows.length + j, k - i, 1, HAT_PAL[ch]); i = k; } });
+  }
   /* ---- things that sit on the boat ---- */
   function boatExtras() { /* called inside boat()'s scaled drawing space (1 unit = one big pixel); the mast top is at (14, -20) */
     const T = curT, season = seasonAt(clock.now()), hol = holidaysAt(clock.now()).list, wk = windK(), vx = windVx();
@@ -510,10 +534,22 @@
     if (wk < 0.06) R(14, -20, 1, 3, '#ffd166');
     else for (let i = 0; i < len; i++) R(dir > 0 ? 15 + i : 13 - i, -20 + Math.round(Math.sin(T * 7 - i * 0.9) * Math.min(1, wk)), 1, 2 - (i > len / 2 ? 1 : 0), '#ffd166');
     if (season === 'winter' && cold()) { R(4, -5, 20, 1, '#ffffff'); R(10, -11, 10, 1, '#ffffff'); R(8, -20, 5, 1, '#ffffff'); R(3, -5, 1, 1, '#dff3ff'); R(24, -5, 3, 1, '#dff3ff'); }
-    if (hol.includes('christmas')) [[3, -5], [6, -5], [9, -5], [21, -5], [24, -5], [27, -6], [11, -12], [18, -12], [14, -22], [8, -17], [12, -16]].forEach(([a, b], i) => { R(a, b, 1, 1, ['#ff4d4d', '#4dff88', '#ffd24d', '#4db8ff'][(i + Math.floor(T * 2.2)) % 4]); });
+    if (hol.includes('christmas')) { /* two strings of lights from the masthead down to the bow and the stern, the colours chasing along like the real thing */
+      const cols = ['#ff4d4d', '#4dff88', '#ffd24d', '#4db8ff'], ph = Math.floor(T * 2.2);
+      const strand = (x0, y0, x1, y1, sag) => {
+        const steps = Math.max(Math.abs(x1 - x0), 1);
+        for (let k = 0; k <= steps; k++) {
+          const t = k / steps, px = Math.round(x0 + (x1 - x0) * t), py = Math.round(y0 + (y1 - y0) * t + Math.sin(t * Math.PI) * sag);
+          R(px, py, 1, 1, '#1f5a3c');
+          if (k % 3 === 1) { const c = cols[(Math.floor(k / 3) + ph) % 4]; x.globalAlpha = 0.2 + 0.25 * dark; R(px - 1, py, 3, 3, c); x.globalAlpha = 1; R(px, py + 1, 1, 2, c); }
+        }
+      };
+      strand(14, -19, 1, -6, 3); strand(14, -19, 28, -7, 3);
+    }
     if (hol.includes('halloween')) { const f = 0.75 + 0.25 * Math.sin(T * 9); R(4, -9, 1, 1, '#2e7d32'); R(3, -8, 5, 4, '#ff8a1f'); R(4, -7, 1, 1, '#2a1200'); R(6, -7, 1, 1, '#2a1200'); R(4, -5, 3, 1, '#2a1200'); x.globalAlpha = 0.25 * f; R(2, -9, 7, 6, '#ffd070'); x.globalAlpha = 1; }
     if (hol.includes('valentine')) { R(24, -8, 1, 1, '#ff5d8f'); R(23, -9, 1, 1, '#ff5d8f'); R(25, -9, 1, 1, '#ff5d8f'); }
     if (hol.includes('stpat')) { R(2, -10, 4, 1, '#27ae60'); R(3, -11, 2, 1, '#27ae60'); R(2, -9, 1, 1, '#27ae60'); R(5, -9, 1, 1, '#27ae60'); }
+    { const hid = hatFor(hol); if (hid) drawHat(hid, 14, -20, dir < 0); } /* every celebration puts a hat on the mast */
   }
   /* ---- things that float on the water (drawn after the waves, so they sit on the surface) ---- */
   function waterFx(sea, T) {
@@ -563,7 +599,8 @@
     if (key === chipKey) return; chipKey = key;
     chip.replaceChildren(...lines.map(([tag, text]) => { const e = document.createElement(tag); e.textContent = text; return e; }));
   }
-  setInterval(() => { if (!document.hidden) updateChip(); }, 1000);
+  const syncHols = () => { try { document.documentElement.setAttribute('data-hols', holidaysAt(clock.now()).list.join(' ')); } catch (e) { /* decor is optional */ } };
+  setInterval(() => { if (!document.hidden) { updateChip(); syncHols(); } }, 1000); setTimeout(syncHols, 0);
 
   function cloud(a, b, s) {
     for (const [i, j, w, h] of PUFF) R(Math.round(a + i * s), Math.round(b + j * s), w * s, h * s, rgbStr(pal.cloud[0]));
