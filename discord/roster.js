@@ -1,0 +1,125 @@
+'use strict';
+/* Who may claim which name. No Discord code in here, so the rules are easy to read and test.
+   Roster = Volunteer Hours members (not archived) + the Team list. One name <-> one Discord account. */
+const crypto = require('crypto');
+
+/* "  José   O’Brien-Smith " and "jose obrien smith" are the same person. Full name must match; no fuzzy guessing.
+   NFKD + removing marks handles accents; letters of any alphabet are kept. */
+const nameKey = (s) => String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+  .replace(/['’‘.]/g, '').replace(/[-‐-―_]/g, ' ').replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' ').trim();
+/* Discord usernames: 2-32 of a-z 0-9 _ .  (a leading @ and an old #1234 tag are tolerated) */
+const cleanUsername = (s) => { const u = String(s || '').trim().replace(/^@/, '').replace(/#\d{4}$/, '').toLowerCase(); return /^[a-z0-9_.]{2,32}$/.test(u) ? u : ''; };
+const userError = (message) => Object.assign(new Error(message), { status: 400 });
+
+module.exports = function makeRoster({ db }) {
+  const M = db.collection('hours_members'), T = db.collection('team');
+  /* links: { _id: nameKey, name, username (admin reservation, until first verify), userId, boundUsername } */
+  const L = db.collection('discord_links'), P = db.collection('discord_pending'), S = db.collection('discord_settings');
+
+  async function init() {
+    await Promise.all([
+      L.createIndex({ userId: 1 }, { unique: true, partialFilterExpression: { userId: { $type: 'string' } } }),
+      L.createIndex({ username: 1 }, { unique: true, partialFilterExpression: { username: { $type: 'string' } } }),
+      P.createIndex({ rid: 1 }),
+    ]);
+  }
+
+  async function people() {
+    const [members, team] = await Promise.all([M.find().toArray(), T.find().toArray()]);
+    const out = new Map(), archived = new Set(members.filter((m) => m.archived).map((m) => nameKey(m.name)));
+    for (const p of [...team, ...members]) { const k = nameKey(p.name); if (k && !archived.has(k)) out.set(k, p.name); }
+    return out;
+  }
+
+  /* Approval is ON unless an admin turns it off: every roster name is visible on the public site. */
+  const settings = async () => ({ requireApproval: true, ...(await S.findOne({ _id: 'config' })) });
+  const saveSettings = (set) => S.updateOne({ _id: 'config' }, { $set: set }, { upsert: true });
+
+  /* Bind a name to an account. The unique _id and userId index make this safe if two people submit at once. */
+  async function bind(key, name, user) {
+    const set = { name, userId: user.id, boundUsername: user.username.toLowerCase(), verifiedAt: new Date() };
+    const free = { _id: key, userId: { $exists: false } };
+    try {
+      await L.updateOne(free, { $set: set, $unset: { username: '' } }, { upsert: true });
+    } catch (e) { if (e.code === 11000) return false; throw e; }
+    await P.deleteOne({ _id: user.id });
+    return true;
+  }
+
+  /** The account's current verified record, only if that person is still on the roster. */
+  async function verified(userId) {
+    const rec = await L.findOne({ userId });
+    return rec && (await people()).has(rec._id) ? rec : null;
+  }
+
+  /** Someone typed a name. Returns { result, name? }: verified | pending | not_found | taken | mismatch | removed */
+  async function claim(typed, user) {
+    const key = nameKey(typed), username = user.username.toLowerCase(), list = await people();
+    const mine = await L.findOne({ userId: user.id });
+    if (mine) return list.has(mine._id) ? { result: 'verified', name: mine.name } : { result: 'removed' };
+
+    const reserved = await L.findOne({ username, userId: { $exists: false } });
+    if (reserved && reserved._id !== key) return { result: 'mismatch' }; /* linked people can only be who they were linked to */
+    if (!list.has(key)) return { result: 'not_found' };
+    const name = list.get(key), link = await L.findOne({ _id: key });
+    if (link && (link.userId || link.username !== username)) return { result: 'taken', name };
+
+    if (!link && (await settings()).requireApproval) {
+      const rid = crypto.randomBytes(8).toString('hex');
+      await P.updateOne({ _id: user.id }, { $set: { rid, key, name, username, createdAt: new Date() } }, { upsert: true });
+      return { result: 'pending', name, rid };
+    }
+    return (await bind(key, name, user)) ? { result: 'verified', name } : { result: 'taken', name };
+  }
+
+  /** An admin pressed Approve or Deny. Each request can only be answered once. */
+  async function decide(rid, approve) {
+    const req = await P.findOne({ rid });
+    if (!req) return { result: 'closed' };
+    await P.deleteOne({ _id: req._id, rid });
+    const base = { userId: req._id, name: req.name };
+    if (!approve) return { ...base, result: 'denied' };
+    const list = await people(), link = await L.findOne({ _id: req.key });
+    if (!list.has(req.key)) return { ...base, result: 'removed' };
+    if (link && (link.userId || link.username !== req.username)) return { ...base, result: 'taken' };
+    if (await L.findOne({ userId: req._id })) return { ...base, result: 'taken' };
+    return { ...base, result: (await bind(req.key, req.name, { id: req._id, username: req.username })) ? 'verified' : 'taken' };
+  }
+
+  /** Admin: reserve a person for a Discord username (they can be linked before they ever join). */
+  async function link(key, rawUsername) {
+    const list = await people(), username = cleanUsername(rawUsername);
+    if (!list.has(key)) throw userError('That person is not on the roster.');
+    if (!username) throw userError('That is not a Discord username. Use the handle (like alex.kim), not the display name.');
+    const cur = await L.findOne({ _id: key });
+    if (cur && cur.userId) throw userError(`${list.get(key)} is already verified by @${cur.boundUsername}. Unlink them first.`);
+    const other = await L.findOne({ _id: { $ne: key }, $or: [{ username }, { boundUsername: username, userId: { $exists: true } }] });
+    if (other) throw userError(`@${username} is already linked to ${other.name}. Unlink that first.`);
+    await L.updateOne({ _id: key }, { $set: { name: list.get(key), username, linkedAt: new Date() } }, { upsert: true });
+    return { name: list.get(key), username };
+  }
+
+  /** Admin: free a name. Returns the account that held it (so its role can be removed). */
+  async function unlink(key) {
+    const cur = await L.findOne({ _id: key });
+    await L.deleteOne({ _id: key });
+    await P.deleteMany({ key });
+    return cur ? cur.userId || null : null;
+  }
+
+  async function overview() {
+    const [list, links, pending] = await Promise.all([people(), L.find().toArray(), P.find().toArray()]);
+    const by = new Map(links.map((l) => [l._id, l]));
+    const keys = [...new Set([...list.keys(), ...by.keys()])];
+    return keys.map((key) => {
+      const l = by.get(key), waiting = pending.filter((p) => p.key === key).map((p) => p.username);
+      return { key, name: list.get(key) || l.name, onRoster: list.has(key), status: l?.userId ? 'verified' : l ? 'linked' : 'open', username: (l && (l.boundUsername || l.username)) || '', waiting };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  const byUser = (userId) => L.findOne({ userId });
+  const backup = async () => ({ discord_links: (await L.find().toArray()).map(({ _id, ...r }) => ({ id: _id, ...r })) });
+
+  return { init, people, settings, saveSettings, claim, decide, link, unlink, verified, byUser, overview, backup };
+};
+Object.assign(module.exports, { nameKey, cleanUsername });
