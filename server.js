@@ -13,6 +13,7 @@ const makeHours = require('./hours');
 const makeRogue = require('./rogue');
 const makeNotify = require('./notify');
 const application = require('./application');
+const makeDiscord = require('./discord'); /* member verification bot: see DISCORD.md */
 
 const { MONGODB_URI, JWT_SECRET, ADMIN_PASSWORD, PORT = 3000, NODE_ENV } = process.env;
 const PROD = NODE_ENV === 'production';
@@ -67,6 +68,8 @@ async function main() {
   const rogue = makeRogue({ db, express, wrap, httpError, oid }); /* Rogue AI live escape room: see rogue.js */
   await rogue.init();
   const notify = makeNotify({ db });
+  const discord = makeDiscord({ db, express, wrap });
+  await discord.init();
 
   /* ---------- Helpers shared by the public and admin routes ---------- */
   const baseUrl = (req) => (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
@@ -219,6 +222,7 @@ async function main() {
   });
   admin.get('/me', (req, res) => res.json({ ok: true }));
   admin.use('/hours', hours.admin);
+  admin.use('/verify', discord.admin); /* Discord account linking */
   admin.use('/rogue', rogue.admin); /* also before the generic /:col routes */ /* must come before the generic /:col routes below */
 
   /* ---------- Admin: dashboard, RSVPs, email tools, backup (declared before the generic /:col routes) ---------- */
@@ -324,7 +328,7 @@ async function main() {
     if (!o.ok) throw httpError(502, o.error); res.json({ ok: true, to });
   }));
   admin.get('/backup', wrap(async (req, res) => {
-    const data = { ...(await hours.backup()), ...(await rogue.backup()) }; for (const k of Object.keys(C)) data[k] = (await C[k].find().toArray()).map(({ _id, ...r }) => ({ id: String(_id), ...r }));
+    const data = { ...(await hours.backup()), ...(await rogue.backup()), ...(await discord.backup()) }; for (const k of Object.keys(C)) data[k] = (await C[k].find().toArray()).map(({ _id, ...r }) => ({ id: String(_id), ...r }));
     res.set('Content-Disposition', `attachment; filename="klique-backup-${new Date().toISOString().slice(0, 10)}.json"`).json({ exportedAt: new Date(), ...data });
   }));
 
