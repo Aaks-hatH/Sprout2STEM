@@ -238,11 +238,21 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
         await role.setPermissions(role.permissions.add(Perm.ViewChannel));
         await g.roles.everyone.setPermissions(g.roles.everyone.permissions.remove(Perm.ViewChannel));
         lines.push(`Server locked. Members now need to verify to see it.${removed ? ` Removed Verified from ${removed} who never verified.` : ''}`);
-        /* Any other role with View Channels would let unverified members straight past the lock */
-        const leaks = [...(await g.roles.fetch()).values()].filter((r) => r.id !== role.id && r.id !== g.roles.everyone.id && !r.managed && r.permissions.has(Perm.ViewChannel, false) && !r.permissions.has(Perm.ManageGuild));
-        if (leaks.length) lines.push(`**Check these roles:** they have View Channels, so unverified members who hold them can still see the server. Turn it off for: ${leaks.map((r) => md(r.name)).join(', ').slice(0, 600)}`);
+        /* Verified is the only role that grants View Channels. Bots' own integration roles are left alone so bots keep working. */
+        const roles = [...(await g.roles.fetch()).values()].filter((r) => r.id !== role.id && r.id !== g.roles.everyone.id && !r.tags?.botId);
+        const stuck = [];
+        for (const r of roles.filter((x) => x.permissions.has(Perm.ViewChannel, false))) {
+          await r.setPermissions(r.permissions.remove(Perm.ViewChannel), 'Only Verified can view channels').catch(() => { stuck.push(r); });
+        }
+        const names = (list) => list.map((r) => md(r.name)).join(', ').slice(0, 400);
+        if (stuck.length) lines.push(`**Fix by hand:** I could not change these roles (move my role above them and rerun): ${names(stuck)}`);
+        const admins = roles.filter((r) => r.permissions.has(Perm.Administrator));
+        if (admins.length) lines.push(`**Still see everything:** Discord does not let Administrator roles be hidden from channels: ${names(admins)}`);
         const open = (await g.channels.fetch()).filter((c) => c && c.id !== verify.id && c.permissionOverwrites?.cache.get(g.roles.everyone.id)?.allow.has(Perm.ViewChannel));
         if (open.size) lines.push(`These channels still explicitly allow @everyone to view them, so check them: ${[...open.values()].map((c) => `<#${c.id}>`).join(' ').slice(0, 600)}`);
+        const ids = new Set(roles.map((r) => r.id));
+        const roleOpen = (await g.channels.fetch()).filter((c) => c && c.id !== verify.id && c.permissionOverwrites?.cache.some((o) => ids.has(o.id) && o.allow.has(Perm.ViewChannel)));
+        if (roleOpen.size) lines.push(`These channels let other roles in without Verified: ${[...roleOpen.values()].map((c) => `<#${c.id}>`).join(' ').slice(0, 400)}`);
       }
     } else lines.push('The server is **not locked yet**. Give people time to verify, then run `/setup lock:True`.');
     lines.push(await askExisting(g, verify));
