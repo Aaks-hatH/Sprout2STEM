@@ -87,7 +87,7 @@ const CFG = {
   faq: { label: 'FAQ', hint: 'Questions and answers shown above the interest form.', noun: 'question',
     fields: [['q', 'Question', 'text', true], ['a', 'Answer', 'area', true]], defaults: {} },
 };
-const NAV = [['dashboard', 'Dashboard', '◈'], ['events', 'Events', '▣'], ['rsvps', 'RSVPs', '✓'], ['submissions', 'Applications', '✉'], ['team', 'Team', '☻'], ['faq', 'FAQ', '?'], ['settings', 'Settings', '⚙']];
+const NAV = [['dashboard', 'Dashboard', '◈'], ['events', 'Events', '▣'], ['rsvps', 'RSVPs', '✓'], ['submissions', 'Applications', '✉'], ['team', 'Team', '☻'], ['faq', 'FAQ', '?'], ['verify', 'Discord', '⚑'], ['settings', 'Settings', '⚙']];
 let tab = 'dashboard';
 const filters = { q: '', event: '', status: '', sub: '', dept: '' };
 let navBadges = {};
@@ -103,7 +103,7 @@ function go(k, preset) {
 }
 async function render() {
   const v = $('#view'); v.replaceChildren(el('p', { class: 'loading' }, 'Loading...'));
-  try { const fn = tab in CFG ? renderList : { dashboard: renderDashboard, rsvps: renderRsvps, submissions: renderMessages, settings: renderSettings }[tab]; v.replaceChildren(...(await fn()).filter(Boolean)); }
+  try { const fn = tab in CFG ? renderList : { dashboard: renderDashboard, rsvps: renderRsvps, submissions: renderMessages, verify: renderVerify, settings: renderSettings }[tab]; v.replaceChildren(...(await fn()).filter(Boolean)); }
   catch (err) { if (err.message !== 'Please sign in again.') v.replaceChildren(el('p', { class: 'empty' }, err.message)); }
 }
 const head = (title, hint, ...actions) => el('div', { class: 'pagehead' }, el('div', {}, el('h2', {}, title), hint ? el('p', { class: 'hint' }, hint) : null), el('span', { class: 'grow' }), el('div', { class: 'bar' }, actions));
@@ -270,6 +270,33 @@ async function renderSettings() {
     el('section', { class: 'panel' }, el('h3', {}, 'Backup'), el('p', { class: 'hint' }, 'Download everything (events, team, FAQ, messages and RSVPs) as one JSON file. Keep it private, it contains names and emails.'),
       el('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { try { const r = await fetch('/api/admin/backup'); if (!r.ok) throw new Error('Backup failed.'); download(`klique-backup-${new Date().toISOString().slice(0, 10)}.json`, await r.text(), 'application/json'); } catch (err) { fail(err); } } }, 'Download backup')),
   ];
+}
+
+/* ---------- Discord verification: who may claim which name ---------- */
+async function renderVerify() {
+  const d = await api('/verify');
+  const out = el('ul', { class: 'items' });
+  const act = async (fn) => { try { toast(await fn()); render(); } catch (e) { fail(e); } };
+  const linkDialog = (p) => openDialog({ title: 'Link ' + p.name, hint: 'Only this Discord account will be able to verify with this name.', submit: 'Link',
+    fields: [['username', 'Discord username (not display name)', 'text', true]], values: { username: p.username || p.waiting[0] || '' },
+    onSubmit: async (b) => { await api('/verify/link', { method: 'PUT', body: { key: p.key, username: b.username } }); toast('Linked'); render(); } });
+  const unlink = (p) => confirm(`Unlink ${p.name}?` + (p.status === 'verified' ? ' Their Verified role is removed.' : '')) && act(async () => { const r = await api('/verify/unlink', { method: 'POST', body: { key: p.key } }); return r.roleRemoved ? 'Unlinked' : 'Unlinked. Remove their role in Discord by hand.'; });
+  const draw = () => {
+    const rows = d.people.filter((p) => match(filters.q, p.name, p.username));
+    if (!rows.length) { out.replaceChildren(empty(d.people.length ? 'No matches.' : 'Nobody on the roster yet. Add people under Team or in Volunteer Hours.')); return; }
+    out.replaceChildren(...rows.map((p) => el('li', { class: 'item' },
+      el('div', { class: 'main' }, el('div', { class: 'tags' }, p.status === 'verified' ? badge('Verified', 'ok') : p.status === 'linked' ? badge('Linked, not joined', 'warn') : badge('Not linked'), !p.onRoster ? badge('Off roster', 'bad') : null, p.waiting.length ? badge('Waiting: ' + p.waiting.map((u) => '@' + u).join(', '), 'warn') : null),
+        el('b', {}, p.name), el('small', {}, p.username ? '@' + p.username : 'No Discord account')),
+      el('div', { class: 'btns' },
+        p.status !== 'verified' && p.onRoster ? el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => linkDialog(p) }, p.status === 'linked' ? 'Change' : 'Link') : null,
+        p.status !== 'open' ? el('button', { class: 'btn btn--ghost btn--sm btn--danger', type: 'button', onclick: () => unlink(p) }, 'Unlink') : null))));
+  };
+  draw();
+  return [head('Discord', 'Link each person to their Discord username so nobody else can join under their name. The list is your Team plus Volunteer Hours members.', searchBox('Search name or username', draw),
+      el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => act(async () => { await api('/verify/settings', { method: 'PUT', body: { requireApproval: !d.requireApproval } }); return 'Saved'; }) }, d.requireApproval ? 'Approval: required (turn off)' : 'Approval: off (turn on)')),
+    !d.configured ? el('div', { class: 'alert' }, el('b', {}, 'Bot not configured. '), 'Set DISCORD_BOT_TOKEN and DISCORD_GUILD_ID. See DISCORD.md.') : !d.online ? el('div', { class: 'alert' }, el('b', {}, 'Bot is offline. '), 'Check the server log.') : null,
+    !d.requireApproval ? el('div', { class: 'alert' }, el('b', {}, 'Approval is off. '), 'Anyone can claim an unlinked name, and names on the site are public.') : null,
+    out];
 }
 
 /* ---------- Auth ---------- */
