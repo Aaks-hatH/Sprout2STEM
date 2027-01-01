@@ -11,6 +11,7 @@ const seed = require('./seed');
 const mail = require('./mailer');
 const makeHours = require('./hours');
 const makeRogue = require('./rogue');
+const makeNotify = require('./notify');
 const application = require('./application');
 
 const { MONGODB_URI, JWT_SECRET, ADMIN_PASSWORD, PORT = 3000, NODE_ENV } = process.env;
@@ -65,6 +66,7 @@ async function main() {
   await hours.init();
   const rogue = makeRogue({ db, express, wrap, httpError, oid }); /* Rogue AI live escape room: see rogue.js */
   await rogue.init();
+  const notify = makeNotify({ db });
 
   /* ---------- Helpers shared by the public and admin routes ---------- */
   const baseUrl = (req) => (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
@@ -132,7 +134,8 @@ async function main() {
     const doc = v.doc;
     const ticketId = 'SBHS-' + crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 5);
     const receivedAt = new Date();
-    await C.submissions.insertOne({ ...doc, ticketId, status: 'new', notes: '', createdAt: receivedAt });
+    const { insertedId } = await C.submissions.insertOne({ ...doc, ticketId, status: 'new', notes: '', createdAt: receivedAt });
+    notify.sync(insertedId, baseUrl(req)); /* not awaited: Discord must never slow or break an application */
     const a = mail.tpl.adminInterest({ doc, ticketId, adminUrl: baseUrl(req) + '/admin' }), r = mail.tpl.interestReceipt({ doc, ticketId });
     const admins = mail.adminRecipients();
     await Promise.all([admins.length ? mail.send({ to: admins.map((email) => ({ email })), ...a }) : null, mail.send({ to: [{ email: doc.email, name: doc.name }], ...r })]);
@@ -291,7 +294,29 @@ async function main() {
     if (b.notes !== undefined) set.notes = str(1000)(b.notes);
     const r = await C.submissions.updateOne({ _id: oid(req.params.id) }, { $set: set });
     if (!r.matchedCount) throw httpError(404, 'Not found.');
+    notify.sync(oid(req.params.id), baseUrl(req));
     res.json({ ok: true });
+  }));
+  admin.delete('/submissions/:id', wrap(async (req, res) => {
+    const s = await C.submissions.findOneAndDelete({ _id: oid(req.params.id) });
+    if (!s) throw httpError(404, 'Not found.');
+    notify.remove(s);
+    res.json({ ok: true });
+  }));
+  admin.post('/submissions/:id/discord-review', wrap(async (req, res) => {
+    const _id = oid(req.params.id), r = await C.submissions.updateOne({ _id }, { $set: { notes: str(1000)((req.body || {}).notes) } });
+    if (!r.matchedCount) throw httpError(404, 'Not found.');
+    const o = await notify.shareReview(_id, baseUrl(req));
+    if (!o.ok) throw httpError(502, o.error);
+    res.json({ ok: true });
+  }));
+  admin.get('/discord', wrap(async (req, res) => res.json(await notify.status())));
+  admin.put('/discord', wrap(async (req, res) => {
+    if (!(await notify.setUrl(str(300)((req.body || {}).url)))) throw httpError(400, 'That is not a Discord webhook URL.');
+    res.json({ ok: true });
+  }));
+  admin.post('/discord/test', wrap(async (req, res) => {
+    const o = await notify.test(); if (!o.ok) throw httpError(502, o.error); res.json({ ok: true });
   }));
   admin.post('/test-email', wrap(async (req, res) => {
     const to = mail.adminRecipients(); if (!to.length) throw httpError(400, 'Set ADMIN_EMAIL in your environment first.');
