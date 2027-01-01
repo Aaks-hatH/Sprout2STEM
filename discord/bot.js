@@ -206,14 +206,18 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
     const role = (s.roleId && g.roles.cache.get(s.roleId)) || g.roles.cache.find((r) => r.name === 'Verified' && !r.managed) || await g.roles.create({ name: 'Verified', permissions: [], reason: 'Verification setup' });
     const me = await g.members.fetchMe();
     if (role.position >= me.roles.highest.position) return i.editReply("Move my role above **Verified** in Server Settings > Roles, then run /setup again.");
-    const botSees = { id: me.id, allow: [Perm.ViewChannel, Perm.SendMessages] };
+    const botSees = { id: me.id, allow: [Perm.ViewChannel, Perm.SendMessages, Perm.ReadMessageHistory] };
     let verify = await channel(s.verifyChannelId);
     if (!verify) verify = await g.channels.create({ name: 'verify', type: ChannelType.GuildText, permissionOverwrites: [{ id: g.roles.everyone.id, allow: [Perm.ViewChannel, Perm.ReadMessageHistory], deny: [Perm.SendMessages] }, botSees] });
     let review_ = await channel(s.adminChannelId);
     if (!review_) review_ = await g.channels.create({ name: 'verify-review', type: ChannelType.GuildText, permissionOverwrites: [{ id: g.roles.everyone.id, deny: [Perm.ViewChannel] }, botSees] });
     await roster.saveSettings({ roleId: role.id, verifyChannelId: verify.id, adminChannelId: review_.id });
-    if (s.postedIn !== verify.id) await verify.send({ embeds: [new EmbedBuilder().setColor(GOLD).setTitle('Verify to get in').setDescription('Press **Verify** and enter your full name. Not a member yet? The bot will show you how to apply.')], components: [row(button('vf:start', 'Verify'))] });
-    await roster.saveSettings({ postedIn: verify.id });
+    /* Saved settings can outlive the message (deleted or purged), so check that it still exists. */
+    const old = s.postedIn === verify.id && s.postMessageId ? await verify.messages.fetch(s.postMessageId).catch(() => null) : null;
+    if (!old) {
+      const post = await verify.send({ embeds: [new EmbedBuilder().setColor(GOLD).setTitle('Verify to get in').setDescription('Press **Verify** and enter your full name. Not a member yet? The bot will show you how to apply.')], components: [row(button('vf:start', 'Verify'))] });
+      await roster.saveSettings({ postedIn: verify.id, postMessageId: post.id });
+    }
     const lines = [`Done. Members verify in <#${verify.id}>; requests for you appear in <#${review_.id}>.`];
 
     if (lock) {
