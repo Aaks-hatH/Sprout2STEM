@@ -82,7 +82,7 @@ module.exports = function makeNotify({ db }) {
     if (url && !HOOK.test(url)) return false;
     await cfg.updateOne({ _id: 'discord' }, { $set: { url } }, { upsert: true }); return true;
   }
-  const test = () => safe(async () => { const u = await getUrl(); if (!u) throw new Error('Save a webhook first.'); await post(u, { allowed_mentions: { parse: [] }, embeds: [{ color: 0xe5b83f, title: 'Connection confirmed', description: 'Applications and interest forms will be posted to this channel.' }] }); });
+  const test = () => safe(async () => { const u = await getUrl(); if (!u) throw new Error('Save a webhook first.'); await post(u, { allowed_mentions: { parse: [] }, embeds: [{ color: 0xe5b83f, title: 'Connection confirmed', description: 'Applications and interest forms will be posted to this channel.', image: { url: 'attachment://join.png' } }] }, 'join.png'); });
 
   return { sync, shareReview, remove, status, setUrl, test };
 };
