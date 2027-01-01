@@ -292,7 +292,13 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
   client.on(Events.InteractionCreate, safe(onInteraction));
   client.on(Events.GuildMemberAdd, safe(onJoin));
   client.on(Events.Error, (e) => console.error('Discord:', e.message));
-  client.once(Events.ClientReady, safe(async () => { await (await guild()).commands.set(commands()); console.log(`Discord bot online as ${client.user.tag}`); }));
+  client.once(Events.ClientReady, safe(async () => { 
+    if (!client.guilds.cache.has(guildId)) {
+      const mine = client.guilds.cache.map((g) => `${g.name} (${g.id})`).join(', ') || 'none';
+      console.error(`Discord: logged in as ${client.user.tag} (application ID ${client.user.id}), but I am not in server ${guildId}. Servers I am in: ${mine}. Invite me to your server or fix DISCORD_GUILD_ID, then restart.`);
+      return;
+    }
+    await (await guild()).commands.set(commands()); console.log(`Discord bot online as ${client.user.tag}`); }));
 
   const start = () => client.login(token).catch((e) => console.error('Discord bot did not start:', e.message, '(check DISCORD_BOT_TOKEN and that Server Members Intent is on)'));
   return { start, revoke, admit, dismiss, online: () => client.isReady(), _test: { onInteraction, onJoin, client } };
