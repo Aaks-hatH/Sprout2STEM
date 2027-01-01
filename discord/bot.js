@@ -96,6 +96,24 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
     } catch { await tellAdmins(`The bot ${who} isn't on the allowlist and **I could not remove it**. Remove it by hand, or move my role above its role.`); }
   }
 
+  /* Bots that were already here, or joined while we were offline. Removed only when an admin presses the button. */
+  async function unlistedBots(g) {
+    const self = (await g.members.fetchMe()).id, out = [];
+    for (const m of (await g.members.fetch()).values()) if (m.user.bot && m.id !== self && !(await roster.allowed(m.user))) out.push(m);
+    return out;
+  }
+  async function removeBots(i) {
+    if (!i.memberPermissions?.has(Perm.ManageGuild)) return i.reply({ content: 'Only admins can do that.', ...PRIVATE });
+    await i.deferUpdate();
+    const gone = [], stuck = [];
+    for (const m of await unlistedBots(i.guild)) { /* checked again: the list may have changed since /setup */
+      try { await m.kick('Bot is not on the allowlist'); gone.push(md(m.user.username)); } catch { stuck.push(md(m.user.username)); }
+    }
+    const lines = [gone.length ? `Removed: ${cut(gone.join(', '), 900)}` : 'No bots were removed.'];
+    if (stuck.length) lines.push(`Could not remove (move my role above theirs, or remove by hand): ${cut(stuck.join(', '), 900)}`);
+    return i.editReply({ content: lines.join('\n'), components: [] });
+  }
+
   /* ---------- Member flow ---------- */
   const nameModal = () => new ModalBuilder().setCustomId('vf:name').setTitle('Verify your membership').addLabelComponents(
     new LabelBuilder().setLabel('Your full name').setDescription('First and last, as the chapter has it')
@@ -210,7 +228,10 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
       }
     } else lines.push('The server is **not locked yet**. Give people time to verify, then run `/setup lock:True`.');
     lines.push(await askExisting(g, verify));
-    return i.editReply(lines.join('\n'));
+    const bots = (await roster.settings()).blockBots ? await unlistedBots(g) : [];
+    if (!bots.length) return i.editReply(lines.join('\n'));
+    lines.push(`**${bots.length} bots here are not on the allowlist:** ${cut(bots.map((m) => `${md(m.user.username)} (\`${m.id}\`)`).join(', '), 700)}\nAdd any you trust on the admin page **first**, then press the button to remove the rest.`);
+    return i.editReply({ content: cut(lines.join('\n'), 2000), components: [row(button('vf:bots', 'Remove unlisted bots', ButtonStyle.Danger))] });
   }
 
   /* /link and /unlink take a name typed or picked from the list */
@@ -247,6 +268,7 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
       return i.respond([...(await roster.people()).values()].filter((n) => n.toLowerCase().includes(q)).sort().slice(0, 25).map((n) => ({ name: n.slice(0, 100), value: n.slice(0, 100) })));
     }
     if (i.isChatInputCommand()) return command(i);
+    if (i.isButton() && i.customId === 'vf:bots') return removeBots(i);
     if (i.isButton() && i.customId === 'vf:start') return i.showModal(nameModal());
     if (i.isButton() && /^vf:(ok|no):/.test(i.customId)) { const [, action, rid] = i.customId.split(':'); return review(i, action, rid); }
     if (i.isModalSubmit() && i.customId === 'vf:name') return submitName(i);
