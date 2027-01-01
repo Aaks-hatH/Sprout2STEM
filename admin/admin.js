@@ -283,20 +283,30 @@ async function renderVerify() {
   const unlink = (p) => confirm(`Unlink ${p.name}?` + (p.status === 'verified' ? ' Their Verified role is removed.' : '')) && act(async () => { const r = await api('/verify/unlink', { method: 'POST', body: { key: p.key } }); return r.roleRemoved ? 'Unlinked' : 'Unlinked. Remove their role in Discord by hand.'; });
   const draw = () => {
     const rows = d.people.filter((p) => match(filters.q, p.name, p.username));
-    if (!rows.length) { out.replaceChildren(empty(d.people.length ? 'No matches.' : 'Nobody on the roster yet. Add people under Team or in Volunteer Hours.')); return; }
+    if (!rows.length) { out.replaceChildren(empty(d.people.length ? 'No matches.' : 'Nobody in the Team section yet. Add people under Team.')); return; }
     out.replaceChildren(...rows.map((p) => el('li', { class: 'item' },
-      el('div', { class: 'main' }, el('div', { class: 'tags' }, p.status === 'verified' ? badge('Verified', 'ok') : p.status === 'linked' ? badge('Linked, not joined', 'warn') : badge('Not linked'), !p.onRoster ? badge('Off roster', 'bad') : null, p.waiting.length ? badge('Waiting: ' + p.waiting.map((u) => '@' + u).join(', '), 'warn') : null),
+      el('div', { class: 'main' }, el('div', { class: 'tags' }, p.status === 'verified' ? badge('Verified', 'ok') : p.status === 'linked' ? badge('Linked, not joined', 'warn') : badge('Not linked'), !p.onRoster ? badge('No longer on Team', 'bad') : null, p.waiting.length ? badge('Waiting: ' + p.waiting.map((u) => '@' + u).join(', '), 'warn') : null),
         el('b', {}, p.name), el('small', {}, p.username ? '@' + p.username : 'No Discord account')),
       el('div', { class: 'btns' },
         p.status !== 'verified' && p.onRoster ? el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => linkDialog(p) }, p.status === 'linked' ? 'Change' : 'Link') : null,
         p.status !== 'open' ? el('button', { class: 'btn btn--ghost btn--sm btn--danger', type: 'button', onclick: () => unlink(p) }, 'Unlink') : null))));
   };
   draw();
-  return [head('Discord', 'Link each person to their Discord username so nobody else can join under their name. The list is your Team plus Volunteer Hours members.', searchBox('Search name or username', draw),
+  const addAllowed = () => openDialog({ title: 'Allow an account', hint: 'Gets in without verifying a name, and is never shown on the public site. For bots and apps, use the ID (right-click it in Discord > Copy User ID).', submit: 'Allow',
+    fields: [['account', 'Username or user ID', 'text', true], ['note', 'Note (only admins see this)', 'text']],
+    onSubmit: async (b) => { await api('/verify/allow', { method: 'POST', body: b }); toast('Added'); render(); } });
+  const allowedList = el('ul', { class: 'items' }, d.allowed.map((a) => el('li', { class: 'item' },
+    el('div', { class: 'main' }, el('b', {}, a.account), a.note ? el('small', {}, a.note) : null),
+    el('div', { class: 'btns' }, el('button', { class: 'btn btn--ghost btn--sm btn--danger', type: 'button', onclick: () => confirm(`Remove ${a.account} from the allowlist?`) && act(async () => { const r = await api('/verify/disallow', { method: 'POST', body: { id: a.id } }); return r.roleRemoved ? 'Removed' : 'Removed. Take their role away in Discord by hand.'; }) }, 'Remove')))));
+  const allowSection = [head('Allowlist', 'Members, bots and apps you trust. Private to this admin page.',
+      el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => act(async () => { await api('/verify/settings', { method: 'PUT', body: { blockBots: !d.blockBots } }); return 'Saved'; }) }, d.blockBots ? 'Unlisted bots: removed (turn off)' : 'Unlisted bots: allowed (turn on)'),
+      el('button', { class: 'btn', type: 'button', onclick: addAllowed }, 'Allow an account')),
+    d.allowed.length ? allowedList : empty('Nobody yet.')];
+  return [head('Discord', 'Link each person to their Discord username so nobody else can join under their name. The names are the ones in your public Team section.', searchBox('Search name or username', draw),
       el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => act(async () => { await api('/verify/settings', { method: 'PUT', body: { requireApproval: !d.requireApproval } }); return 'Saved'; }) }, d.requireApproval ? 'Approval: required (turn off)' : 'Approval: off (turn on)')),
     !d.configured ? el('div', { class: 'alert' }, el('b', {}, 'Bot not configured. '), 'Set DISCORD_BOT_TOKEN and DISCORD_GUILD_ID. See DISCORD.md.') : !d.online ? el('div', { class: 'alert' }, el('b', {}, 'Bot is offline. '), 'Check the server log.') : null,
     !d.requireApproval ? el('div', { class: 'alert' }, el('b', {}, 'Approval is off. '), 'Anyone can claim an unlinked name, and names on the site are public.') : null,
-    out];
+    out, ...allowSection];
 }
 
 /* ---------- Auth ---------- */
