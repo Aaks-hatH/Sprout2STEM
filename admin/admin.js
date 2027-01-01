@@ -206,6 +206,9 @@ async function renderRsvps() {
 }
 
 /* ---------- Applications (interest form) ---------- */
+/* Set when an admin arrives from a Discord button: /admin/?app=ID&do=review|reply|contacted */
+let deep = (() => { const p = new URLSearchParams(location.search); return p.get('app') ? { id: p.get('app'), act: p.get('do') } : null; })();
+if (deep) { tab = 'submissions'; history.replaceState(null, '', location.pathname); }
 function appDetails(answers) {
   const groups = [];
   for (const a of answers) { let g = groups[groups.length - 1]; if (!g || g.name !== a.section) groups.push(g = { name: a.section, items: [] }); g.items.push(a); }
@@ -215,12 +218,12 @@ function appDetails(answers) {
 async function renderMessages() {
   const all = await api('/submissions'); navBadges.submissions = all.filter((s) => (s.status || 'new') === 'new').length; renderTabs();
   const flat = (r) => (r.answers || []).map((x) => `${x.section} / ${x.label}: ${x.value}`).join('\n');
-  const out = el('div'), shownRows = () => all.filter((s) => (!filters.sub || (s.status || 'new') === filters.sub) && (!filters.dept || (s.departments || [s.department]).includes(filters.dept)) && match(filters.q, s.name, s.email, s.message, s.track, s.department, s.ticketId, s.notes, flat(s)));
+  const out = el('div'), shownRows = () => all.filter((s) => (!deep || s.id === deep.id) && (!filters.sub || (s.status || 'new') === filters.sub) && (!filters.dept || (s.departments || [s.department]).includes(filters.dept)) && match(filters.q, s.name, s.email, s.message, s.track, s.department, s.ticketId, s.notes, flat(s)));
   const draw = () => {
     const rows = shownRows();
     if (!rows.length) { out.replaceChildren(empty(all.length ? 'No applications match.' : 'No applications yet.')); return; }
     out.replaceChildren(el('ul', { class: 'items' }, rows.map((r) => {
-      const st = r.status || 'new', notes = el('textarea', { class: 'notes', 'aria-label': 'Private notes', placeholder: 'Private notes (only admins see these)', maxlength: 1000 }); notes.value = r.notes || '';
+      const st = r.status || 'new', notes = el('textarea', { class: 'notes', 'aria-label': 'Private notes', placeholder: 'Staff notes (shown in the staff Discord channel)', maxlength: 1000 }); notes.value = r.notes || '';
       const set = async (body, msg) => { try { await api('/submissions/' + r.id, { method: 'PUT', body }); Object.assign(r, body); toast(msg); navBadges.submissions = all.filter((s) => (s.status || 'new') === 'new').length; renderTabs(); draw(); } catch (e) { fail(e); } };
       return el('li', { class: 'item item--col' },
         el('div', { class: 'row' }, el('div', { class: 'main' }, el('div', { class: 'tags' }, badge(st === 'new' ? 'New' : st === 'contacted' ? 'Contacted' : 'Archived', st === 'new' ? 'warn' : st === 'contacted' ? 'ok' : 'mute'), badge(r.track), ...(r.departments && r.departments.length ? r.departments : [r.department]).filter(Boolean).map((d) => badge(d)), r.grade ? badge(r.grade + ' grade') : null),
@@ -229,24 +232,41 @@ async function renderMessages() {
             st !== 'contacted' ? el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => set({ status: 'contacted' }, 'Marked as contacted') }, 'Mark contacted') : null,
             st !== 'archived' ? el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => set({ status: 'archived' }, 'Archived') }, 'Archive') : el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => set({ status: 'new' }, 'Moved to new') }, 'Unarchive'),
             el('button', { class: 'btn btn--ghost btn--sm btn--danger', type: 'button', onclick: async () => { if (!confirm('Delete this application permanently?')) return; try { await api('/submissions/' + r.id, { method: 'DELETE' }); toast('Deleted'); render(); } catch (e) { fail(e); } } }, 'Delete'))),
-        el('div', { class: 'row row--notes' }, notes, el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => set({ notes: notes.value }, 'Notes saved') }, 'Save notes')));
+        el('div', { class: 'row row--notes' }, notes, el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => set({ notes: notes.value }, 'Notes saved') }, 'Save notes'), el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: async (e) => { const b = e.target; b.disabled = true; try { await api('/submissions/' + r.id + '/discord-review', { method: 'POST', body: { notes: notes.value } }); r.notes = notes.value; toast('Review posted to Discord'); } catch (err) { fail(err); } finally { b.disabled = false; } } }, 'Post review to Discord')));
     })));
   };
   const s = el('select', { 'aria-label': 'Filter by status', onchange: (e) => { filters.sub = e.target.value; draw(); } }, [['', 'All'], ['new', 'New'], ['contacted', 'Contacted'], ['archived', 'Archived']].map(([v, t]) => el('option', { value: v }, t))); s.value = filters.sub;
   const dsel = el('select', { 'aria-label': 'Filter by department', onchange: (e) => { filters.dept = e.target.value; draw(); } }, [['', 'All departments'], ['Coding', 'Coding'], ['Mathematics', 'Mathematics'], ['Marketing', 'Marketing'], ['Science', 'Science']].map(([v, t]) => el('option', { value: v }, t))); dsel.value = filters.dept;
   draw();
-  return [head('Applications', 'Chapter applications and interest forms, newest first. Open "Full application" to read every answer.', searchBox('Search applications', draw), el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => csv('klique-applications.csv', ['createdAt', 'ticketId', 'status', 'name', 'email', 'track', 'grade', 'departments', 'application', 'notes'], shownRows().map((r) => ({ ...r, departments: (r.departments || [r.department]).filter(Boolean).join(' + '), application: flat(r) || r.message }))) }, 'Export CSV')), el('div', { class: 'filters' }, s, dsel), out];
+  const hit = deep && all.find((s) => s.id === deep.id);
+  if (deep && !hit) { deep = null; draw(); toast('That application no longer exists'); }
+  if (hit) {
+    const act = deep.act;
+    if (act === 'review') out.querySelector('details')?.setAttribute('open', '');
+    if (act === 'reply') setTimeout(() => { out.querySelector('.btns a')?.focus(); toast('Press Reply to write your email'); });
+    if (act === 'contacted' && (hit.status || 'new') === 'new') setTimeout(async () => { if (!confirm(`Mark ${hit.name} as contacted?`)) return; try { await api('/submissions/' + hit.id, { method: 'PUT', body: { status: 'contacted' } }); toast('Marked as contacted'); render(); } catch (e) { fail(e); } });
+    deep.act = '';
+  }
+  return [deep ? el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => { deep = null; render(); } }, 'Show all applications') : null, head('Applications', 'Chapter applications and interest forms, newest first. Open "Full application" to read every answer.', searchBox('Search applications', draw), el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => csv('klique-applications.csv', ['createdAt', 'ticketId', 'status', 'name', 'email', 'track', 'grade', 'departments', 'application', 'notes'], shownRows().map((r) => ({ ...r, departments: (r.departments || [r.department]).filter(Boolean).join(' + '), application: flat(r) || r.message }))) }, 'Export CSV')), el('div', { class: 'filters' }, s, dsel), out];
 }
 
 /* ---------- Settings ---------- */
 async function renderSettings() {
-  const d = await api('/dashboard'), m = d.mail;
+  const d = await api('/dashboard'), m = d.mail, dc = await api('/discord');
+  const hook = el('input', { type: 'password', autocomplete: 'off', 'aria-label': 'Discord webhook URL', placeholder: 'https://discord.com/api/webhooks/...' });
+  const call = async (path, opts, msg, again) => { try { await api(path, opts); toast(msg); if (again) render(); } catch (e) { fail(e); } };
+  const btn = (label, fn) => el('button', { class: 'btn btn--ghost', type: 'button', onclick: fn }, label);
   const kv = (k, v) => el('div', { class: 'kv' }, el('span', {}, k), el('b', {}, v));
   return [head('Settings', 'Email delivery and data tools.'),
     el('section', { class: 'panel' }, el('h3', {}, 'Email (Brevo)'),
       kv('Status', m.configured ? 'Connected' : 'Not configured'), kv('Sending from', m.from || 'MAIL_FROM not set'), kv('Admin notifications go to', m.adminRecipients.length ? m.adminRecipients.join(', ') : 'ADMIN_EMAIL not set'),
       el('p', { class: 'hint' }, 'These come from your server environment variables, so change them in your host (for example Render) and restart. The sender address must be verified in Brevo.'),
       el('button', { class: 'btn', type: 'button', onclick: async (e) => { e.target.disabled = true; try { const r = await api('/test-email', { method: 'POST' }); toast('Test email sent to ' + r.to.join(', ')); } catch (err) { fail(err); } finally { e.target.disabled = false; } } }, 'Send test email')),
+    el('section', { class: 'panel' }, el('h3', {}, 'Discord (staff channel)'), kv('Status', dc.configured ? 'Connected, webhook ending ' + dc.hint : 'Not configured'),
+      el('p', { class: 'hint' }, 'Applications and interest forms are posted here. Everyone who can read the channel sees names, answers in posted reviews, and staff notes, so keep it staff-only.'), hook,
+      btn('Save webhook', () => (hook.value.trim() ? call('/discord', { method: 'PUT', body: { url: hook.value.trim() } }, 'Webhook saved', true) : toast('Paste a webhook URL first'))),
+      btn('Send test', () => call('/discord/test', { method: 'POST' }, 'Test sent')),
+      dc.configured ? btn('Disconnect', () => call('/discord', { method: 'PUT', body: { url: '' } }, 'Disconnected', true)) : null),
     el('section', { class: 'panel' }, el('h3', {}, 'Backup'), el('p', { class: 'hint' }, 'Download everything (events, team, FAQ, messages and RSVPs) as one JSON file. Keep it private, it contains names and emails.'),
       el('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { try { const r = await fetch('/api/admin/backup'); if (!r.ok) throw new Error('Backup failed.'); download(`klique-backup-${new Date().toISOString().slice(0, 10)}.json`, await r.text(), 'application/json'); } catch (err) { fail(err); } } }, 'Download backup')),
   ];
