@@ -79,7 +79,7 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
   async function admit(account) {
     if (!client.isReady()) return;
     const g = await guild();
-    const m = [...(await g.members.fetch()).values()].find((x) => x.id === account || (!x.user.bot && x.user.username.toLowerCase() === account));
+    const m = [...(await allMembers(g)).values()].find((x) => x.id === account || (!x.user.bot && x.user.username.toLowerCase() === account));
     if (m && (await roster.allowed(m.user))) await grant(m);
   }
   /* Removed from the allowlist: take the role away unless they also verified by name. */
@@ -99,7 +99,7 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
   /* Bots that were already here, or joined while we were offline. Removed only when an admin presses the button. */
   async function unlistedBots(g) {
     const self = (await g.members.fetchMe()).id, out = [];
-    for (const m of (await g.members.fetch()).values()) if (m.user.bot && m.id !== self && !(await roster.allowed(m.user))) out.push(m);
+    for (const m of (await allMembers(g)).values()) if (m.user.bot && m.id !== self && !(await roster.allowed(m.user))) out.push(m);
     return out;
   }
   async function removeBots(i) {
@@ -112,6 +112,15 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
     const lines = [gone.length ? `Removed: ${cut(gone.join(', '), 900)}` : 'No bots were removed.'];
     if (stuck.length) lines.push(`Could not remove (move my role above theirs, or remove by hand): ${cut(stuck.join(', '), 900)}`);
     return i.editReply({ content: lines.join('\n'), components: [] });
+  }
+
+  /* Discord limits full member-list requests (about one per 30s), so ask once and then use the cache,
+     which the Server Members Intent keeps up to date. */
+  let fetchedAt = 0, fetching = null;
+  async function allMembers(g) {
+    if (Date.now() - fetchedAt < 10 * 60 * 1000) return g.members.cache;
+    fetching ||= g.members.fetch().then((all) => { fetchedAt = Date.now(); return all; }).finally(() => { fetching = null; });
+    return fetching;
   }
 
   /* ---------- Member flow ---------- */
@@ -161,7 +170,7 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
   /* ---------- Members who were here before the bot ---------- */
   const isStaff = (m) => m.permissions.has(Perm.ManageGuild); /* includes Administrator and the owner */
   async function unverified(g) {
-    const members = [...(await g.members.fetch()).values()].filter((m) => !m.user.bot && !isStaff(m));
+    const members = [...(await allMembers(g)).values()].filter((m) => !m.user.bot && !isStaff(m));
     for (const m of members) await roster.allowed(m.user); /* ties allowlisted usernames to accounts already here */
     const done = await roster.verifiedIds();
     return members.filter((m) => !done.has(m.id));
@@ -199,15 +208,16 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
     let review_ = await channel(s.adminChannelId);
     if (!review_) review_ = await g.channels.create({ name: 'verify-review', type: ChannelType.GuildText, permissionOverwrites: [{ id: g.roles.everyone.id, deny: [Perm.ViewChannel] }, botSees] });
     await roster.saveSettings({ roleId: role.id, verifyChannelId: verify.id, adminChannelId: review_.id });
-    if (!s.verifyChannelId || verify.id !== s.verifyChannelId) await verify.send({ embeds: [new EmbedBuilder().setColor(GOLD).setTitle('Verify to get in').setDescription('Press **Verify** and enter your full name. Not a member yet? The bot will show you how to apply.')], components: [row(button('vf:start', 'Verify'))] });
+    if (s.postedIn !== verify.id) await verify.send({ embeds: [new EmbedBuilder().setColor(GOLD).setTitle('Verify to get in').setDescription('Press **Verify** and enter your full name. Not a member yet? The bot will show you how to apply.')], components: [row(button('vf:start', 'Verify'))] });
+    await roster.saveSettings({ postedIn: verify.id });
     const lines = [`Done. Members verify in <#${verify.id}>; requests for you appear in <#${review_.id}>.`];
 
     if (lock) {
       /* Staff keep access so they can approve people. Everyone else needs a verification on record, even if they already held the role. */
-      for (const m of (await g.members.fetch()).values()) if (!m.user.bot) await roster.allowed(m.user);
+      for (const m of (await allMembers(g)).values()) if (!m.user.bot) await roster.allowed(m.user);
       const done = await roster.verifiedIds();
       let failed = 0, removed = 0;
-      for (const m of (await g.members.fetch()).values()) {
+      for (const m of (await allMembers(g)).values()) {
         if (m.user.bot) { if ((await roster.allowed(m.user)) && !m.roles.cache.has(role.id)) await m.roles.add(role, 'Allowlisted').catch(() => { failed++; }); continue; }
         const should = isStaff(m) || done.has(m.id), has = m.roles.cache.has(role.id);
         try {
