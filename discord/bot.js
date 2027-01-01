@@ -8,6 +8,8 @@ const {
 const application = require('../application');
 
 const GOLD = 0xe5b83f, PRIVATE = { flags: MessageFlags.Ephemeral };
+/* Roles that /review-access lets into the review channel. Change the IDs here. */
+const REVIEWER_ROLES = ['1577530462270791801', '1577481610897395783', '1577508296225726614', '1577521396614172863', '1577118292638830654', '1577525409388564480'];
 const MAX_TRIES = 5, WINDOW = 60 * 60 * 1000;
 const md = (s) => String(s).replace(/[\\*_~`|>\[\]#@<:]/g, '\\$&').slice(0, 100);
 const cut = (s, n = 1024) => (s.length > n ? s.slice(0, n - 3) + '...' : s);
@@ -39,6 +41,7 @@ const commands = () => {
   return [
     admin('setup', 'Create the Verified role, #verify and the admin review channel')
       .addBooleanOption((o) => o.setName('lock').setDescription('Hide the server from everyone who has not verified, including current members')),
+    admin('review-access', 'Let the reviewer roles see the verification review channel'),
     admin('remind', 'Ask members who have not verified to do it'),
     admin('link', 'Reserve a person on the site for one Discord username').addStringOption(person)
       .addStringOption((o) => o.setName('username').setDescription('Their Discord username, not display name').setRequired(true)),
@@ -168,9 +171,8 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
   }
 
   /* ---------- Members who were here before the bot ---------- */
-  const isStaff = (m) => m.permissions.has(Perm.ManageGuild); /* includes Administrator and the owner */
   async function unverified(g) {
-    const members = [...(await allMembers(g)).values()].filter((m) => !m.user.bot && !isStaff(m));
+    const members = [...(await allMembers(g)).values()].filter((m) => !m.user.bot); /* staff verify like everyone else */
     for (const m of members) await roster.allowed(m.user); /* ties allowlisted usernames to accounts already here */
     const done = await roster.verifiedIds();
     return members.filter((m) => !done.has(m.id));
@@ -198,6 +200,8 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
   /* ---------- Admin commands ---------- */
   async function setup(i) {
     const g = i.guild, lock = i.options.getBoolean('lock') === true, s = await roster.settings();
+    /* Without Administrator, locking before you verify would shut you out of your own server. */
+    if (lock && !i.memberPermissions.has(Perm.Administrator) && !(await roster.allowed(i.user)) && !(await roster.verified(i.user.id))) return i.editReply('Verify yourself first (press **Verify** in #verify and get approved), then run `/setup lock:True`.');
     await g.roles.fetch();
     const role = (s.roleId && g.roles.cache.get(s.roleId)) || g.roles.cache.find((r) => r.name === 'Verified' && !r.managed) || await g.roles.create({ name: 'Verified', permissions: [], reason: 'Verification setup' });
     const me = await g.members.fetchMe();
@@ -213,15 +217,15 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
     const lines = [`Done. Members verify in <#${verify.id}>; requests for you appear in <#${review_.id}>.`];
 
     if (lock) {
-      /* Staff keep access so they can approve people. Everyone else needs a verification on record, even if they already held the role. */
+      /* Everyone, staff included, needs a verification on record (or an allowlist entry), even if they already held the role. */
       for (const m of (await allMembers(g)).values()) if (!m.user.bot) await roster.allowed(m.user);
       const done = await roster.verifiedIds();
       let failed = 0, removed = 0;
       for (const m of (await allMembers(g)).values()) {
         if (m.user.bot) { if ((await roster.allowed(m.user)) && !m.roles.cache.has(role.id)) await m.roles.add(role, 'Allowlisted').catch(() => { failed++; }); continue; }
-        const should = isStaff(m) || done.has(m.id), has = m.roles.cache.has(role.id);
+        const should = done.has(m.id), has = m.roles.cache.has(role.id);
         try {
-          if (should && !has) await m.roles.add(role, 'Staff or already verified');
+          if (should && !has) await m.roles.add(role, 'Already verified');
           if (!should && has) { await m.roles.remove(role, 'Has not verified'); removed++; }
         } catch { failed++; }
       }
@@ -244,6 +248,22 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
     return i.editReply({ content: cut(lines.join('\n'), 2000), components: [row(button('vf:bots', 'Remove unlisted bots', ButtonStyle.Danger))] });
   }
 
+  async function reviewAccess(i) {
+    const ch = await channel((await roster.settings()).adminChannelId);
+    if (!ch) return i.editReply('Run /setup first.');
+    await i.guild.roles.fetch();
+    const added = [], missing = [];
+    for (const id of REVIEWER_ROLES) {
+      const role = i.guild.roles.cache.get(id);
+      if (!role) { missing.push(id); continue; }
+      await ch.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true });
+      added.push(md(role.name));
+    }
+    const lines = [added.length ? `These roles can now see <#${ch.id}>: ${added.join(', ')}` : 'No roles were added.'];
+    if (missing.length) lines.push(`No role in this server has these IDs: ${missing.join(', ')}`);
+    return i.editReply(lines.join('\n'));
+  }
+
   /* /link and /unlink take a name typed or picked from the list */
   async function command(i) {
     if (!i.memberPermissions?.has(Perm.ManageGuild)) return i.reply({ content: 'Only admins can use this.', ...PRIVATE });
@@ -251,6 +271,7 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
     const { nameKey } = require('./roster');
     try {
       if (i.commandName === 'setup') return await setup(i);
+      if (i.commandName === 'review-access') return await reviewAccess(i);
       if (i.commandName === 'remind') {
         const verify = await channel((await roster.settings()).verifyChannelId);
         return await i.editReply(verify ? await askExisting(i.guild, verify) : 'Run /setup first.');
