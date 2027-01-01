@@ -213,7 +213,7 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
     if (!review_) review_ = await g.channels.create({ name: 'verify-review', type: ChannelType.GuildText, permissionOverwrites: [{ id: g.roles.everyone.id, deny: [Perm.ViewChannel] }, botSees] });
     await roster.saveSettings({ roleId: role.id, verifyChannelId: verify.id, adminChannelId: review_.id });
     /* Saved settings can outlive the message (deleted or purged), so check that it still exists. */
-    const old = s.postedIn === verify.id && s.postMessageId ? await verify.messages.fetch(s.postMessageId).catch(() => null) : null;
+    const old = s.postedIn === verify.id && s.postMessageId ? await verify.messages.fetch({ message: s.postMessageId, force: true }).catch(() => null) : null;
     if (!old) {
       const post = await verify.send({ embeds: [new EmbedBuilder().setColor(GOLD).setTitle('Verify to get in').setDescription('Press **Verify** and enter your full name. Not a member yet? The bot will show you how to apply.')], components: [row(button('vf:start', 'Verify'))] });
       await roster.saveSettings({ postedIn: verify.id, postMessageId: post.id });
