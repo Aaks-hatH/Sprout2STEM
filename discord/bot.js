@@ -38,7 +38,8 @@ const commands = () => {
   const person = (o) => o.setName('person').setDescription('Name on the site').setRequired(true).setAutocomplete(true);
   return [
     admin('setup', 'Create the Verified role, #verify and the admin review channel')
-      .addBooleanOption((o) => o.setName('lock').setDescription('Hide the server from unverified members (current members are verified first)')),
+      .addBooleanOption((o) => o.setName('lock').setDescription('Hide the server from everyone who has not verified, including current members')),
+    admin('remind', 'Ask members who have not verified to do it'),
     admin('link', 'Reserve a person on the site for one Discord username').addStringOption(person)
       .addStringOption((o) => o.setName('username').setDescription('Their Discord username, not display name').setRequired(true)),
     admin('unlink', 'Free a name and remove the role from whoever held it').addStringOption(person),
@@ -48,7 +49,7 @@ const commands = () => {
   ].map((c) => c.toJSON());
 };
 
-module.exports = function makeBot({ roster, token, guildId, siteUrl = '' }) {
+module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDelay = 1500 }) {
   siteUrl = siteUrl.replace(/\/$/, '');
   const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers] });
   const tries = new Map(); /* userId -> timestamps, to stop someone guessing names */
@@ -74,6 +75,27 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '' }) {
     try { const m = await (await guild()).members.fetch(userId); await m.roles.remove(roleId, 'Unlinked by an admin'); return true; } catch (e) { return e.code === 10007; /* already left */ }
   }
 
+  /* An admin added an account to the allowlist: if it is already here by ID or username, let it in now. */
+  async function admit(account) {
+    if (!client.isReady()) return;
+    const g = await guild();
+    const m = [...(await g.members.fetch()).values()].find((x) => x.id === account || (!x.user.bot && x.user.username.toLowerCase() === account));
+    if (m && (await roster.allowed(m.user))) await grant(m);
+  }
+  /* Removed from the allowlist: take the role away unless they also verified by name. */
+  async function dismiss(userId) { return !userId || !!(await roster.verified(userId)) || revoke(userId); }
+
+  async function botJoined(member) {
+    if (member.id === member.client?.user?.id) return;
+    if (await roster.allowed(member.user)) return void (await grant(member)); /* so it can see a locked server */
+    if (!(await roster.settings()).blockBots) return;
+    const who = `**${md(member.user.username)}** (ID \`${member.id}\`)`;
+    try {
+      await member.kick('Bot is not on the allowlist');
+      await tellAdmins(`Removed the bot ${who} because it isn't on the allowlist. If it's safe, add its ID on the admin page, then invite it again.`);
+    } catch { await tellAdmins(`The bot ${who} isn't on the allowlist and **I could not remove it**. Remove it by hand, or move my role above its role.`); }
+  }
+
   /* ---------- Member flow ---------- */
   const nameModal = () => new ModalBuilder().setCustomId('vf:name').setTitle('Verify your membership').addLabelComponents(
     new LabelBuilder().setLabel('Your full name').setDescription('First and last, as the chapter has it')
@@ -83,6 +105,7 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '' }) {
     await i.deferReply(PRIVATE);
     const { roleId } = await roster.settings();
     if (!roleId) return i.editReply('Verification is not set up yet. Please tell an admin.');
+    if (await roster.allowed(i.user)) return i.editReply((await grant(await i.guild.members.fetch(i.user.id))) ? 'You now have access.' : 'You are approved, but I could not give you the role. Please tell an admin.');
     const past = recent(i.user.id);
     if (past.length >= MAX_TRIES) return i.editReply('Too many tries. Wait an hour, or ask an admin for help.');
     const typed = i.fields.getTextInputValue('name'), who = `<@${i.user.id}> (@${md(i.user.username)})`;
@@ -117,6 +140,34 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '' }) {
     if (member && (out.result === 'verified' || out.result === 'denied')) await member.send(out.result === 'verified' ? `You're verified in **${md(i.guild.name)}**. Welcome!` : `Your verification in **${md(i.guild.name)}** wasn't approved. Message an admin if that's a mistake.`).catch(() => {});
   }
 
+  /* ---------- Members who were here before the bot ---------- */
+  const isStaff = (m) => m.permissions.has(Perm.ManageGuild); /* includes Administrator and the owner */
+  async function unverified(g) {
+    const members = [...(await g.members.fetch()).values()].filter((m) => !m.user.bot && !isStaff(m));
+    for (const m of members) await roster.allowed(m.user); /* ties allowlisted usernames to accounts already here */
+    const done = await roster.verifiedIds();
+    return members.filter((m) => !done.has(m.id));
+  }
+
+  /* One ping in #verify reaches people with DMs closed; the DMs reach people who don't look. DMs are spaced out so Discord doesn't treat it as spam. */
+  let asking = false;
+  async function askExisting(g, verify) {
+    const waiting = await unverified(g);
+    if (!waiting.length) return 'Everyone here has already verified.';
+    if (asking) return `${waiting.length} members still need to verify. Messages are already being sent.`;
+    await verify.send({ content: '@everyone Everyone needs to verify, including current members. Press **Verify** in this channel and enter your full name. Already done? You can ignore this.', allowedMentions: { parse: ['everyone'] } });
+    asking = true;
+    (async () => {
+      let closed = 0;
+      for (const m of waiting) {
+        await m.send(`**${md(g.name)}** now checks every member, including people already in it. Go to <#${verify.id}>, press **Verify** and enter your full name.`).catch(() => { closed++; });
+        await new Promise((r) => setTimeout(r, dmDelay));
+      }
+      await tellAdmins(`Asked ${waiting.length} current members to verify. ${closed} have DMs closed, so they only got the ping.`);
+    })().catch((e) => console.error('Discord:', e.message)).finally(() => { asking = false; });
+    return `Asking ${waiting.length} current members to verify.`;
+  }
+
   /* ---------- Admin commands ---------- */
   async function setup(i) {
     const g = i.guild, lock = i.options.getBoolean('lock') === true, s = await roster.settings();
@@ -130,23 +181,35 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '' }) {
     let review_ = await channel(s.adminChannelId);
     if (!review_) review_ = await g.channels.create({ name: 'verify-review', type: ChannelType.GuildText, permissionOverwrites: [{ id: g.roles.everyone.id, deny: [Perm.ViewChannel] }, botSees] });
     await roster.saveSettings({ roleId: role.id, verifyChannelId: verify.id, adminChannelId: review_.id });
-    await verify.send({ embeds: [new EmbedBuilder().setColor(GOLD).setTitle('Verify to get in').setDescription('Press **Verify** and enter your full name. Not a member yet? The bot will show you how to apply.')], components: [row(button('vf:start', 'Verify'))] });
+    if (!s.verifyChannelId || verify.id !== s.verifyChannelId) await verify.send({ embeds: [new EmbedBuilder().setColor(GOLD).setTitle('Verify to get in').setDescription('Press **Verify** and enter your full name. Not a member yet? The bot will show you how to apply.')], components: [row(button('vf:start', 'Verify'))] });
     const lines = [`Done. Members verify in <#${verify.id}>; requests for you appear in <#${review_.id}>.`];
 
     if (lock) {
-      /* Order matters: nobody already here should lose access. If anyone can't be given the role, don't lock. */
-      const members = await g.members.fetch();
-      let failed = 0, done = 0;
-      for (const m of members.values()) { if (m.user.bot || m.roles.cache.has(role.id)) continue; try { await m.roles.add(role, 'Already a member at setup'); done++; } catch { failed++; } }
-      if (failed) lines.push(`**Not locked:** ${failed} current members could not be given the role. Fix my permissions and run /setup lock:True again.`);
+      /* Staff keep access so they can approve people. Everyone else needs a verification on record, even if they already held the role. */
+      for (const m of (await g.members.fetch()).values()) if (!m.user.bot) await roster.allowed(m.user);
+      const done = await roster.verifiedIds();
+      let failed = 0, removed = 0;
+      for (const m of (await g.members.fetch()).values()) {
+        if (m.user.bot) { if ((await roster.allowed(m.user)) && !m.roles.cache.has(role.id)) await m.roles.add(role, 'Allowlisted').catch(() => { failed++; }); continue; }
+        const should = isStaff(m) || done.has(m.id), has = m.roles.cache.has(role.id);
+        try {
+          if (should && !has) await m.roles.add(role, 'Staff or already verified');
+          if (!should && has) { await m.roles.remove(role, 'Has not verified'); removed++; }
+        } catch { failed++; }
+      }
+      if (failed) lines.push(`**Not locked:** I could not update the role for ${failed} members. Fix my permissions and run /setup lock:True again.`);
       else {
         await role.setPermissions(role.permissions.add(Perm.ViewChannel));
         await g.roles.everyone.setPermissions(g.roles.everyone.permissions.remove(Perm.ViewChannel));
-        lines.push(`Server locked. ${done} current members were given Verified.`);
+        lines.push(`Server locked. Members now need to verify to see it.${removed ? ` Removed Verified from ${removed} who never verified.` : ''}`);
+        /* Any other role with View Channels would let unverified members straight past the lock */
+        const leaks = [...(await g.roles.fetch()).values()].filter((r) => r.id !== role.id && r.id !== g.roles.everyone.id && !r.managed && r.permissions.has(Perm.ViewChannel, false) && !r.permissions.has(Perm.ManageGuild));
+        if (leaks.length) lines.push(`**Check these roles:** they have View Channels, so unverified members who hold them can still see the server. Turn it off for: ${leaks.map((r) => md(r.name)).join(', ').slice(0, 600)}`);
         const open = (await g.channels.fetch()).filter((c) => c && c.id !== verify.id && c.permissionOverwrites?.cache.get(g.roles.everyone.id)?.allow.has(Perm.ViewChannel));
-        if (open.size) lines.push(`These channels still explicitly allow @everyone to view them, so check them: ${[...open.values()].map((c) => `<#${c.id}>`).join(' ').slice(0, 1200)}`);
+        if (open.size) lines.push(`These channels still explicitly allow @everyone to view them, so check them: ${[...open.values()].map((c) => `<#${c.id}>`).join(' ').slice(0, 600)}`);
       }
-    } else lines.push('The server is **not locked yet**. When you are ready, run `/setup lock:True`.');
+    } else lines.push('The server is **not locked yet**. Give people time to verify, then run `/setup lock:True`.');
+    lines.push(await askExisting(g, verify));
     return i.editReply(lines.join('\n'));
   }
 
@@ -157,6 +220,10 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '' }) {
     const { nameKey } = require('./roster');
     try {
       if (i.commandName === 'setup') return await setup(i);
+      if (i.commandName === 'remind') {
+        const verify = await channel((await roster.settings()).verifyChannelId);
+        return await i.editReply(verify ? await askExisting(i.guild, verify) : 'Run /setup first.');
+      }
       if (i.commandName === 'link') { const r = await roster.link(nameKey(i.options.getString('person')), i.options.getString('username')); return await i.editReply(`Linked **${md(r.name)}** to @${md(r.username)}. Only that account can verify with this name.`); }
       if (i.commandName === 'unlink') {
         const userId = await roster.unlink(nameKey(i.options.getString('person')));
@@ -186,8 +253,9 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '' }) {
   }
 
   async function onJoin(member) {
-    if (member.guild.id !== guildId || member.user.bot) return;
-    if (await roster.verified(member.id)) return void (await grant(member)); /* rejoining member */
+    if (member.guild.id !== guildId) return;
+    if (member.user.bot) return botJoined(member);
+    if ((await roster.allowed(member.user)) || (await roster.verified(member.id))) return void (await grant(member)); /* allowlisted, or rejoining */
     const { verifyChannelId } = await roster.settings();
     if (verifyChannelId) await member.send(`Welcome to **${md(member.guild.name)}**! To get access, go to <#${verifyChannelId}> and press **Verify**.`).catch(() => {}); /* DMs may be closed; #verify still works */
   }
@@ -205,6 +273,6 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '' }) {
   client.once(Events.ClientReady, safe(async () => { await (await guild()).commands.set(commands()); console.log(`Discord bot online as ${client.user.tag}`); }));
 
   const start = () => client.login(token).catch((e) => console.error('Discord bot did not start:', e.message, '(check DISCORD_BOT_TOKEN and that Server Members Intent is on)'));
-  return { start, revoke, online: () => client.isReady(), _test: { onInteraction, onJoin, client } };
+  return { start, revoke, admit, dismiss, online: () => client.isReady(), _test: { onInteraction, onJoin, client } };
 };
 Object.assign(module.exports, { applyMessage, commands });
