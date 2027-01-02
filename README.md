@@ -1,4 +1,4 @@
-# CodePatch STEM: site + server + admin
+# Sprout2STEM: site + server + admin
 
 ```
 public/       the site (your Norse design, unchanged except the text pass)
