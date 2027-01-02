@@ -1,16 +1,20 @@
 'use strict';
 /* The Discord side: join -> Verify button -> type full name -> role, approval request, or the site's application form.
-   The rules about who may claim a name are in roster.js. */
+   The rules about who may claim a name are in roster.js. Moderation is in moderation.js, roster sync in rolesync.js. */
 const {
-  Client, GatewayIntentBits, Events, MessageFlags, PermissionFlagsBits: Perm, ChannelType, SlashCommandBuilder,
+  Client, GatewayIntentBits, IntentsBitField, Partials, Routes, Events, MessageFlags, PermissionFlagsBits: Perm, ChannelType, SlashCommandBuilder,
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, LabelBuilder, TextInputBuilder, TextInputStyle, EmbedBuilder,
 } = require('discord.js');
 const application = require('../application');
+const cards = require('./cards');
+const { nameKey } = require('./roster');
+const makeModeration = require('./moderation');
+const makeRoleSync = require('./rolesync');
 
 const GOLD = 0xe5b83f, PRIVATE = { flags: MessageFlags.Ephemeral };
 /* Roles that /review-access lets into the review channel. Change the IDs here. */
 const REVIEWER_ROLES = ['1577530462270791801', '1577481610897395783', '1577508296225726614', '1577521396614172863', '1577118292638830654', '1577525409388564480'];
-const MAX_TRIES = 5, WINDOW = 60 * 60 * 1000;
+const MAX_TRIES = 5; /* wrong names per hour */
 const md = (s) => String(s).replace(/[\\*_~`|>\[\]#@<:]/g, '\\$&').slice(0, 100);
 const cut = (s, n = 1024) => (s.length > n ? s.slice(0, n - 3) + '...' : s);
 const button = (id, label, style = ButtonStyle.Primary) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
@@ -49,14 +53,14 @@ const commands = () => {
     admin('whois', 'See which site member an account verified as').addUserOption((o) => o.setName('user').setDescription('Account').setRequired(true)),
     admin('approval', 'Choose whether unlinked names need an admin to approve them')
       .addBooleanOption((o) => o.setName('required').setDescription('true = safest').setRequired(true)),
-  ].map((c) => c.toJSON());
+    admin('rostersync', 'Check Discord against the website Team list now')
+      .addBooleanOption((o) => o.setName('departments').setDescription('Also give members their department roles')),
+  ].map((c) => c.toJSON()).concat(makeModeration.commands());
 };
 
-module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDelay = 1500 }) {
+module.exports = function makeBot({ roster, cases, sync, token, guildId, siteUrl = '', dmDelay = 1500 }) {
   siteUrl = siteUrl.replace(/\/$/, '');
-  const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers] });
-  const tries = new Map(); /* userId -> timestamps, to stop someone guessing names */
-  const recent = (id) => (tries.get(id) || []).filter((t) => Date.now() - t < WINDOW);
+  const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildMessages], partials: [Partials.Message, Partials.GuildMember] });
 
   const guild = () => client.guilds.fetch(guildId);
   const channel = async (id) => (id ? (await guild()).channels.fetch(id).catch(() => null) : null);
@@ -70,12 +74,14 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
   async function grant(member) {
     const { roleId } = await roster.settings();
     if (!roleId) return false;
-    try { await member.roles.add(roleId, 'Passed name verification'); return true; } catch (e) { console.error('Discord: could not add role:', e.message); return false; }
+    try { await member.roles.add(roleId, 'Passed name verification'); } catch (e) { console.error('Discord: could not add role:', e.message); return false; }
+    await rolesync.afterVerify(member).catch((e) => console.error('Discord: department roles:', e.message));
+    return true;
   }
   async function revoke(userId) {
     const { roleId } = await roster.settings();
     if (!roleId || !userId || !client.isReady()) return false;
-    try { const m = await (await guild()).members.fetch(userId); await m.roles.remove(roleId, 'Unlinked by an admin'); return true; } catch (e) { return e.code === 10007; /* already left */ }
+    try { const m = await (await guild()).members.fetch(userId); await m.roles.remove(roleId, 'Unlinked by an admin'); await rolesync.stripDepartments(userId); return true; } catch (e) { return e.code === 10007; /* already left */ }
   }
 
   /* An admin added an account to the allowlist: if it is already here by ID or username, let it in now. */
@@ -136,11 +142,10 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
     const { roleId } = await roster.settings();
     if (!roleId) return i.editReply('Verification is not set up yet. Please tell an admin.');
     if (await roster.allowed(i.user)) return i.editReply((await grant(await i.guild.members.fetch(i.user.id))) ? 'You now have access.' : 'You are approved, but I could not give you the role. Please tell an admin.');
-    const past = recent(i.user.id);
-    if (past.length >= MAX_TRIES) return i.editReply('Too many tries. Wait an hour, or ask an admin for help.');
+    if ((await roster.tries(i.user.id)) >= MAX_TRIES) return i.editReply('Too many tries. Wait an hour, or ask an admin for help.');
     const typed = i.fields.getTextInputValue('name'), who = `<@${i.user.id}> (@${md(i.user.username)})`;
     const out = await roster.claim(typed, i.user);
-    if (out.result !== 'verified') tries.set(i.user.id, [...past, Date.now()]);
+    if (out.result !== 'verified') await roster.addTry(i.user.id);
 
     if (out.result === 'verified') {
       const ok = await grant(await i.guild.members.fetch(i.user.id));
@@ -148,26 +153,51 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
       return i.editReply(ok ? `Welcome, **${md(out.name)}**. You now have access.` : 'Your name checked out, but I could not give you the role. An admin needs to fix my permissions.');
     }
     if (out.result === 'pending') {
-      const sent = await tellAdmins(`${who} says they are **${md(out.name)}**. Approve only if you know this is their account.`,
-        [row(button('vf:ok:' + out.rid, 'Approve', ButtonStyle.Success), button('vf:no:' + out.rid, 'Deny', ButtonStyle.Danger))]);
+      const sent = await askReview(i, out);
       return i.editReply(sent ? `Found you, **${md(out.name)}**. An admin needs to confirm this is your account. You'll get access once they do.` : 'I found your name, but there is no admin review channel. Please tell an admin.');
     }
-    if (out.result === 'not_found') return i.editReply(applyMessage(siteUrl));
+    if (out.result === 'not_found') { await roster.wait(i.user.id, nameKey(typed)); return i.editReply(applyMessage(siteUrl)); }
     const why = { taken: `tried to verify as **${md(out.name)}**, which is already linked to another account`, mismatch: `tried to verify as "${md(typed)}" but their username is linked to someone else`, removed: 'tried to verify, but the person they were verified as is no longer on the roster' }[out.result];
     await tellAdmins(`${who} ${why}.`);
     return i.editReply("I can't verify that name for this account. An admin has been told. If this is a mistake, message them.");
   }
 
+  /* The approval card. Its ID is saved, so a newer request can close the old card even after a restart. */
+  async function askReview(i, out) {
+    const { adminChannelId } = await roster.settings(), ch = await channel(adminChannelId);
+    if (!ch) return false;
+    if (out.previous) {
+      const old = await (await channel(out.previous.channelId))?.messages.fetch(out.previous.messageId).catch(() => null);
+      await old?.edit(cards.decided(old, { color: cards.COLOR.mute, note: 'Replaced by a newer request' })).catch(() => {});
+    }
+    const member = await i.guild.members.fetch(i.user.id).catch(() => null);
+    const [person, ctx, warnings] = [(await roster.team()).get(out.key), await roster.context(i.user.id, out.key), await cases.points(i.user.id)];
+    const sent = await ch.send(cards.verification({ rid: out.rid, user: i.user, member, person, name: out.name, ...ctx, warnings }));
+    if (sent?.id) await roster.saveCard(out.rid, { channelId: ch.id, messageId: sent.id });
+    return true;
+  }
+
   async function review(i, action, rid) {
     if (!i.memberPermissions?.has(Perm.ManageGuild)) return i.reply({ content: 'Only admins can do that.', ...PRIVATE });
+    if (action === 'why') return (await roster.request(rid)) ? i.showModal(cards.reasonModal(rid)) : i.reply({ content: 'This request is no longer open.', ...PRIVATE });
     await i.deferUpdate();
-    const out = await roster.decide(rid, action === 'ok');
-    if (out.result === 'closed') return i.editReply({ content: 'This request is no longer open (already answered, or replaced by a newer one).', components: [] });
+    const reason = action === 'whym' ? i.fields.getTextInputValue('reason') : '';
+    const out = await roster.decide(rid, action === 'ok', i.user, reason);
+    if (out.result === 'closed') return i.editReply({ content: 'This request is no longer open (already answered, or replaced by a newer one).', components: [], embeds: [] });
     const member = await i.guild.members.fetch(out.userId).catch(() => null);
     let note = { denied: 'Denied', removed: 'Not approved: no longer on the roster', taken: 'Not approved: the name or account is already linked' }[out.result];
     if (out.result === 'verified') note = !member ? 'Approved. They left the server; they get the role if they rejoin.' : (await grant(member)) ? 'Approved' : 'Approved, but I could not add the role. Put my role above Verified.';
-    await i.editReply({ content: `<@${out.userId}> as **${md(out.name)}**: ${note} (by <@${i.user.id}>)`, components: [], ...NO_PINGS });
-    if (member && (out.result === 'verified' || out.result === 'denied')) await member.send(out.result === 'verified' ? `You're verified in **${md(i.guild.name)}**. Welcome!` : `Your verification in **${md(i.guild.name)}** wasn't approved. Message an admin if that's a mistake.`).catch(() => {});
+    await i.editReply(cards.decided(i.message, { color: out.result === 'verified' ? cards.COLOR.ok : cards.COLOR.bad, note: `${note} by <@${i.user.id}>${reason ? `\nReason: ${md(reason)}` : ''}` }));
+    if (member && out.result === 'verified') await member.send(cards.dm(cards.COLOR.ok, "You're verified", `Welcome to **${md(i.guild.name)}**!`)).catch(() => {});
+    if (member && out.result === 'denied') await member.send(cards.dm(cards.COLOR.bad, "Verification wasn't approved", `In **${md(i.guild.name)}**.${reason ? `\nReason: ${md(reason)}` : ''}\nMessage an admin if that's a mistake.`)).catch(() => {});
+  }
+
+  async function reviewHistory(i, userId) {
+    if (!i.memberPermissions?.has(Perm.ManageGuild)) return i.reply({ content: 'Only admins can do that.', ...PRIVATE });
+    const [{ past }, record] = await Promise.all([roster.context(userId, ''), cases.forUser(userId, 5)]);
+    const lines = [...past.map((p) => `Verification as **${md(p.name)}**: ${p.decision} by ${md(p.byName || 'unknown')} ${cards.stamp(p.at)}`),
+      ...record.map((c) => `Case #${c.n} ${c.type}${c.voided ? ' (voided)' : ''}: ${md(c.reason).slice(0, 80)} ${cards.stamp(c.createdAt)}`)];
+    return i.reply({ content: cut(lines.join('\n') || 'No earlier requests or cases.', 2000), ...PRIVATE, ...NO_PINGS });
   }
 
   /* ---------- Members who were here before the bot ---------- */
@@ -224,6 +254,7 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
       /* Everyone, staff included, needs a verification on record (or an allowlist entry), even if they already held the role. */
       for (const m of (await allMembers(g)).values()) if (!m.user.bot) await roster.allowed(m.user);
       const done = await roster.verifiedIds();
+      for (const r of await sync.open()) if (r.kind === 'member' || r.kind === 'rename') done.add(r.userId); /* not removed until an admin says so */
       let failed = 0, removed = 0;
       for (const m of (await allMembers(g)).values()) {
         if (m.user.bot) { if ((await roster.allowed(m.user)) && !m.roles.cache.has(role.id)) await m.roles.add(role, 'Allowlisted').catch(() => { failed++; }); continue; }
@@ -280,11 +311,19 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
 
   /* /link and /unlink take a name typed or picked from the list */
   async function command(i) {
+    if (moderation.handles(i.commandName)) return moderation.command(i);
     if (!i.memberPermissions?.has(Perm.ManageGuild)) return i.reply({ content: 'Only admins can use this.', ...PRIVATE });
     await i.deferReply(PRIVATE);
-    const { nameKey } = require('./roster');
     try {
       if (i.commandName === 'setup') return await setup(i);
+      if (i.commandName === 'rostersync') {
+        const departments = i.options.getBoolean('departments');
+        if (departments !== null && departments !== undefined) await roster.saveSettings({ deptSync: departments });
+        if (!(await roster.settings()).roleId) return await i.editReply('Run /setup first.');
+        await rolesync.run();
+        const waiting = (await sync.open()).length;
+        return await i.editReply(`In sync. ${waiting ? `${waiting} change(s) are waiting for an admin in the review channel.` : 'Nothing is waiting for approval.'}`);
+      }
       if (i.commandName === 'review-access') return await reviewAccess(i);
       if (i.commandName === 'remind') {
         const verify = await channel((await roster.settings()).verifyChannelId);
@@ -312,16 +351,21 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
       const q = i.options.getFocused().toLowerCase();
       return i.respond([...(await roster.people()).values()].filter((n) => n.toLowerCase().includes(q)).sort().slice(0, 25).map((n) => ({ name: n.slice(0, 100), value: n.slice(0, 100) })));
     }
-    if (i.isChatInputCommand()) return command(i);
+    if (i.isChatInputCommand() || i.isMessageContextMenuCommand?.()) return command(i);
+    if (i.isButton() && i.customId.startsWith('rs:')) return rolesync.onButton(i);
+    if (i.isButton() && i.customId.startsWith('md:')) return moderation.onButton(i);
     if (i.isButton() && i.customId === 'vf:bots') return removeBots(i);
     if (i.isButton() && i.customId === 'vf:start') return i.showModal(nameModal());
-    if (i.isButton() && /^vf:(ok|no):/.test(i.customId)) { const [, action, rid] = i.customId.split(':'); return review(i, action, rid); }
+    if (i.isButton() && i.customId.startsWith('vf:hist:')) return reviewHistory(i, i.customId.split(':')[2]);
+    if ((i.isButton() && /^vf:(ok|no|why):/.test(i.customId)) || (i.isModalSubmit() && i.customId.startsWith('vf:whym:'))) { const [, action, rid] = i.customId.split(':'); return review(i, action, rid); }
     if (i.isModalSubmit() && i.customId === 'vf:name') return submitName(i);
   }
 
   async function onJoin(member) {
     if (member.guild.id !== guildId) return;
     if (member.user.bot) return botJoined(member);
+    await rolesync.memberBack(member.id);
+    await moderation.onJoin(member).catch((e) => console.error('Discord:', e.message));
     if ((await roster.allowed(member.user)) || (await roster.verified(member.id))) return void (await grant(member)); /* allowlisted, or rejoining */
     const { verifyChannelId } = await roster.settings();
     if (verifyChannelId) await member.send(`Welcome to **${md(member.guild.name)}**! To get access, go to <#${verifyChannelId}> and press **Verify**.`).catch(() => {}); /* DMs may be closed; #verify still works */
@@ -331,10 +375,20 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
   const safe = (fn) => async (x) => {
     try { await fn(x); } catch (e) {
       console.error('Discord:', e);
-      if (x.isRepliable?.()) await (x.deferred || x.replied ? x.followUp({ content: 'Something went wrong. Please try again.', ...PRIVATE }) : x.reply({ content: 'Something went wrong. Please try again.', ...PRIVATE })).catch(() => {});
+      if (x?.isRepliable?.()) await (x.deferred || x.replied ? x.followUp({ content: 'Something went wrong. Please try again.', ...PRIVATE }) : x.reply({ content: 'Something went wrong. Please try again.', ...PRIVATE })).catch(() => {});
     }
   };
+  const moderation = makeModeration({ client, roster, cases, guildId, channel, siteUrl });
+  const rolesync = makeRoleSync({ client, roster, sync, guild, channel, allMembers, revoke });
+  async function onEdit(before, after) {
+    const msg = after.partial ? await after.fetch().catch(() => null) : after;
+    if (msg && before.content !== msg.content) await moderation.onMessage(msg, true); /* scammers edit links in later */
+  }
+
   client.on(Events.InteractionCreate, safe(onInteraction));
+  client.on(Events.MessageCreate, safe((m) => moderation.onMessage(m)));
+  client.on(Events.MessageUpdate, (a, b) => onEdit(a, b).catch((e) => console.error('Discord:', e)));
+  client.on(Events.GuildMemberRemove, safe(async (m) => { if (m.guild.id === guildId && !m.user?.bot) await rolesync.memberLeft(m.id); }));
   client.on(Events.GuildMemberAdd, safe(onJoin));
   client.on(Events.Error, (e) => console.error('Discord:', e.message));
   client.once(Events.ClientReady, safe(async () => { 
@@ -343,9 +397,31 @@ module.exports = function makeBot({ roster, token, guildId, siteUrl = '', dmDela
       console.error(`Discord: logged in as ${client.user.tag} (application ID ${client.user.id}), but I am not in server ${guildId}. Servers I am in: ${mine}. Invite me to your server or fix DISCORD_GUILD_ID, then restart.`);
       return;
     }
-    await (await guild()).commands.set(commands()); console.log(`Discord bot online as ${client.user.tag}`); }));
+    await (await guild()).commands.set(commands()); console.log(`Discord bot online as ${client.user.tag}`);
+    await rolesync.run();
+    setInterval(() => rosterChanged(), 10 * 60 * 1000).unref(); /* catches edits made straight in the database */
+  }));
 
-  const start = () => client.login(token).catch((e) => console.error('Discord bot did not start:', e.message, '(check DISCORD_BOT_TOKEN and that Server Members Intent is on)'));
-  return { start, revoke, admit, dismiss, online: () => client.isReady(), _test: { onInteraction, onJoin, client } };
+  /* The site calls this after a Team edit. Several quick edits become one run. */
+  let soon = null;
+  function rosterChanged() {
+    clearTimeout(soon);
+    soon = setTimeout(() => rolesync.run().catch((e) => console.error('Discord: roster sync:', e.message)), 3000);
+    soon.unref?.();
+  }
+
+  /* Message Content is a privileged intent. Asking for it while it is off would stop the whole bot (verification
+     included), so look at the application's settings first and only ask if it is on. */
+  async function start() {
+    try {
+      client.rest.setToken(token);
+      const app = await client.rest.get(Routes.currentApplication());
+      if (app.flags & ((1 << 18) | (1 << 19))) client.options.intents = new IntentsBitField([...client.options.intents.toArray(), 'MessageContent']);
+      else console.warn('Discord: Message Content Intent is off, so AutoMod cannot read message text. Turn it on in the Developer Portal.');
+      await client.login(token);
+    } catch (e) { console.error('Discord bot did not start:', e.message, '(check DISCORD_BOT_TOKEN and that Server Members Intent is on)'); }
+  }
+  const resolveRemoval = (id, yes, by) => rolesync.resolve(id, yes, by);
+  return { start, revoke, admit, dismiss, rosterChanged, resolveRemoval, online: () => client.isReady(), _test: { onInteraction, onJoin, client, moderation, rolesync } };
 };
 Object.assign(module.exports, { applyMessage, commands });

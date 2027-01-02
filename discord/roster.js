@@ -16,6 +16,8 @@ module.exports = function makeRoster({ db }) {
   const T = db.collection('team'), W = db.collection('discord_allow'); /* { _id: id or username, userId?, username?, note } */
   /* links: { _id: nameKey, name, username (admin reservation, until first verify), userId, boundUsername } */
   const L = db.collection('discord_links'), P = db.collection('discord_pending'), S = db.collection('discord_settings');
+  const H = db.collection('discord_reviews'); /* every approve / deny, for the next reviewer */
+  const Y = db.collection('discord_tries'), Q = db.collection('discord_waiting'); /* both expire on their own */
 
   async function init() {
     await Promise.all([
@@ -23,6 +25,9 @@ module.exports = function makeRoster({ db }) {
       L.createIndex({ username: 1 }, { unique: true, partialFilterExpression: { username: { $type: 'string' } } }),
       P.createIndex({ rid: 1 }),
       W.createIndex({ userId: 1 }),
+      H.createIndex({ userId: 1, at: -1 }),
+      Y.createIndex({ at: 1 }, { expireAfterSeconds: 3600 }), Y.createIndex({ userId: 1 }),
+      Q.createIndex({ at: 1 }, { expireAfterSeconds: 30 * 86400 }),
     ]);
   }
 
@@ -32,18 +37,29 @@ module.exports = function makeRoster({ db }) {
     return out;
   }
 
+  /* The same list with what the site knows about each person */
+  async function team() {
+    const out = new Map();
+    for (const p of await T.find().toArray()) { const k = nameKey(p.name); if (k) out.set(k, { teamId: String(p._id), name: p.name, roles: p.roles || [], departments: p.departments || [], isPresident: !!p.isPresident }); }
+    return out;
+  }
+
   /* Approval is ON unless an admin turns it off: every roster name is visible on the public site. */
-  const settings = async () => ({ requireApproval: true, blockBots: true, ...(await S.findOne({ _id: 'config' })) });
+  const settings = async () => {
+    const saved = await S.findOne({ _id: 'config' });
+    return { requireApproval: true, blockBots: true, deptSync: false, deptRoles: {}, ...saved, automod: { mode: 'enforce', blockInvites: true, allow: [], block: [], ...saved?.automod } };
+  };
   const saveSettings = (set) => S.updateOne({ _id: 'config' }, { $set: set }, { upsert: true });
 
   /* Bind a name to an account. The unique _id and userId index make this safe if two people submit at once. */
   async function bind(key, name, user) {
-    const set = { name, userId: user.id, boundUsername: user.username.toLowerCase(), verifiedAt: new Date() };
+    const teamId = (await team()).get(key)?.teamId;
+    const set = { name, userId: user.id, boundUsername: user.username.toLowerCase(), verifiedAt: new Date(), ...(teamId ? { teamId } : {}) };
     const free = { _id: key, userId: { $exists: false } };
     try {
       await L.updateOne(free, { $set: set, $unset: { username: '' } }, { upsert: true });
     } catch (e) { if (e.code === 11000) return false; throw e; }
-    await P.deleteOne({ _id: user.id });
+    await Promise.all([P.deleteOne({ _id: user.id }), Q.deleteOne({ _id: user.id })]);
     return true;
   }
 
@@ -67,17 +83,22 @@ module.exports = function makeRoster({ db }) {
 
     if (!link && (await settings()).requireApproval) {
       const rid = crypto.randomBytes(8).toString('hex');
-      await P.updateOne({ _id: user.id }, { $set: { rid, key, name, username, createdAt: new Date() } }, { upsert: true });
-      return { result: 'pending', name, rid };
+      const previous = (await P.findOne({ _id: user.id }))?.card; /* so the old review card can be closed */
+      await P.updateOne({ _id: user.id }, { $set: { rid, key, name, username, createdAt: new Date() }, $unset: { card: '' } }, { upsert: true });
+      return { result: 'pending', name, rid, key, previous };
     }
     return (await bind(key, name, user)) ? { result: 'verified', name } : { result: 'taken', name };
   }
 
   /** An admin pressed Approve or Deny. Each request can only be answered once. */
-  async function decide(rid, approve) {
+  async function decide(rid, approve, by = {}, reason = '') {
     const req = await P.findOne({ rid });
-    if (!req) return { result: 'closed' };
-    await P.deleteOne({ _id: req._id, rid });
+    if (!req || !(await P.deleteOne({ _id: req._id, rid })).deletedCount) return { result: 'closed' };
+    const out = await answer(req, approve);
+    await H.insertOne({ userId: req._id, username: req.username, key: req.key, name: req.name, decision: out.result, by: by.id || '', byName: by.username || '', reason: String(reason).slice(0, 300), at: new Date() });
+    return out;
+  }
+  async function answer(req, approve) {
     const base = { userId: req._id, name: req.name };
     if (!approve) return { ...base, result: 'denied' };
     const list = await people(), link = await L.findOne({ _id: req.key });
@@ -85,6 +106,26 @@ module.exports = function makeRoster({ db }) {
     if (link && (link.userId || link.username !== req.username)) return { ...base, result: 'taken' };
     if (await L.findOne({ userId: req._id })) return { ...base, result: 'taken' };
     return { ...base, result: (await bind(req.key, req.name, { id: req._id, username: req.username })) ? 'verified' : 'taken' };
+  }
+
+  /* ---------- Review helpers ---------- */
+  const request = (rid) => P.findOne({ rid });
+  const saveCard = (rid, card) => P.updateOne({ rid }, { $set: { card } });
+  /* What a reviewer should know before pressing a button */
+  async function context(userId, key) {
+    const [past, rivals] = await Promise.all([H.find({ userId }).sort({ at: -1 }).limit(5).toArray(), P.find({ key, _id: { $ne: userId } }).toArray()]);
+    return { past, rivals: rivals.map((r) => r.username) };
+  }
+  /* Wrong-name attempts, kept in the database so a restart doesn't reset the limit */
+  const tries = (userId) => Y.countDocuments({ userId, at: { $gt: new Date(Date.now() - 3600000) } });
+  const addTry = (userId) => Y.insertOne({ userId, at: new Date() });
+  /* Typed a name that isn't listed yet: tell them when the site adds it */
+  const wait = (userId, key) => Q.updateOne({ _id: userId }, { $set: { key, at: new Date() } }, { upsert: true });
+  async function nowListed() {
+    const list = await people(), ready = (await Q.find().toArray()).filter((w) => list.has(w.key));
+    const out = [];
+    for (const w of ready) if ((await Q.deleteOne({ _id: w._id })).deletedCount) out.push({ userId: w._id, name: list.get(w.key) });
+    return out;
   }
 
   /** Admin: reserve a person for a Discord username (they can be linked before they ever join). */
@@ -119,6 +160,7 @@ module.exports = function makeRoster({ db }) {
   }
 
   const byUser = (userId) => L.findOne({ userId });
+  const userFor = async (key) => (await L.findOne({ _id: key }))?.userId || null;
 
   /* ---------- Allowlist ---------- */
   const isId = (s) => /^\d{17,20}$/.test(s);
@@ -142,8 +184,8 @@ module.exports = function makeRoster({ db }) {
   const allowList = async () => (await W.find().sort({ addedAt: 1 }).toArray()).map((r) => ({ id: r._id, account: r.username ? '@' + r.username : r.userId, note: r.note }));
   /* Accounts that have proven a name that is still on the roster */
   const verifiedIds = async () => { const list = await people(); return new Set([...(await L.find({ userId: { $type: 'string' } }).toArray()).filter((l) => list.has(l._id)).map((l) => l.userId), ...(await W.find({ userId: { $type: 'string' } }).toArray()).map((w) => w.userId)]); };
-  const backup = async () => ({ discord_links: (await L.find().toArray()).map(({ _id, ...r }) => ({ id: _id, ...r })), discord_allow: (await W.find().toArray()).map(({ _id, ...r }) => ({ id: _id, ...r })) });
+  const backup = async () => ({ discord_reviews: (await H.find().toArray()).map(({ _id, ...r }) => r), discord_links: (await L.find().toArray()).map(({ _id, ...r }) => ({ id: _id, ...r })), discord_allow: (await W.find().toArray()).map(({ _id, ...r }) => ({ id: _id, ...r })) });
 
-  return { init, people, settings, saveSettings, claim, decide, link, unlink, verified, verifiedIds, byUser, allowed, allow, disallow, allowList, overview, backup };
+  return { init, people, team, request, saveCard, context, tries, addTry, wait, nowListed, settings, saveSettings, userFor, claim, decide, link, unlink, verified, verifiedIds, byUser, allowed, allow, disallow, allowList, overview, backup };
 };
 Object.assign(module.exports, { nameKey, cleanUsername });

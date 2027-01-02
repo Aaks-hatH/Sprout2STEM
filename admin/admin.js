@@ -87,7 +87,7 @@ const CFG = {
   faq: { label: 'FAQ', hint: 'Questions and answers shown above the interest form.', noun: 'question',
     fields: [['q', 'Question', 'text', true], ['a', 'Answer', 'area', true]], defaults: {} },
 };
-const NAV = [['dashboard', 'Dashboard', '◈'], ['events', 'Events', '▣'], ['rsvps', 'RSVPs', '✓'], ['submissions', 'Applications', '✉'], ['team', 'Team', '☻'], ['faq', 'FAQ', '?'], ['verify', 'Discord', '⚑'], ['settings', 'Settings', '⚙']];
+const NAV = [['dashboard', 'Dashboard', '◈'], ['events', 'Events', '▣'], ['rsvps', 'RSVPs', '✓'], ['submissions', 'Applications', '✉'], ['team', 'Team', '☻'], ['faq', 'FAQ', '?'], ['verify', 'Discord', '⚑'], ['moderation', 'Moderation', '⛨'], ['settings', 'Settings', '⚙']];
 let tab = 'dashboard';
 const filters = { q: '', event: '', status: '', sub: '', dept: '' };
 let navBadges = {};
@@ -103,7 +103,7 @@ function go(k, preset) {
 }
 async function render() {
   const v = $('#view'); v.replaceChildren(el('p', { class: 'loading' }, 'Loading...'));
-  try { const fn = tab in CFG ? renderList : { dashboard: renderDashboard, rsvps: renderRsvps, submissions: renderMessages, verify: renderVerify, settings: renderSettings }[tab]; v.replaceChildren(...(await fn()).filter(Boolean)); }
+  try { const fn = tab in CFG ? renderList : { dashboard: renderDashboard, rsvps: renderRsvps, submissions: renderMessages, verify: renderVerify, moderation: renderModeration, settings: renderSettings }[tab]; v.replaceChildren(...(await fn()).filter(Boolean)); }
   catch (err) { if (err.message !== 'Please sign in again.') v.replaceChildren(el('p', { class: 'empty' }, err.message)); }
 }
 const head = (title, hint, ...actions) => el('div', { class: 'pagehead' }, el('div', {}, el('h2', {}, title), hint ? el('p', { class: 'hint' }, hint) : null), el('span', { class: 'grow' }), el('div', { class: 'bar' }, actions));
@@ -292,6 +292,13 @@ async function renderVerify() {
         p.status !== 'open' ? el('button', { class: 'btn btn--ghost btn--sm btn--danger', type: 'button', onclick: () => unlink(p) }, 'Unlink') : null))));
   };
   draw();
+  const REQ = { member: ['Removed from Team', 'Remove access', 'Keep access'], rename: ['Name changed', 'Same person', 'No: remove access'], dept: ['Department changed', 'Remove role', 'Keep role'], left: ['Left the server', 'Remove from website', 'Keep on website'] };
+  const answer = (r, yes, label) => confirm(`${label}: ${r.name}?`) && act(async () => (await api('/verify/removals/' + r.id, { method: 'POST', body: { yes } })).message);
+  const removals = (d.removals || []).length ? [el('ul', { class: 'items' }, d.removals.map((r) => { const [what, yes, no] = REQ[r.kind];
+    return el('li', { class: 'item' }, el('div', { class: 'main' }, el('div', { class: 'tags' }, badge(what, 'warn')), el('b', {}, r.name),
+      el('small', {}, r.kind === 'rename' ? `Now listed as ${r.newName}` : r.kind === 'dept' ? `Extra role: ${r.depts.join(', ')}` : 'Nothing changes until you answer')),
+      el('div', { class: 'btns' }, el('button', { class: 'btn btn--ghost btn--sm btn--danger', type: 'button', onclick: () => answer(r, true, yes) }, yes), el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: () => answer(r, false, no) }, no)));
+  }))] : [];
   const addAllowed = () => openDialog({ title: 'Allow an account', hint: 'Gets in without verifying a name, and is never shown on the public site. For bots and apps, use the ID (right-click it in Discord > Copy User ID).', submit: 'Allow',
     fields: [['account', 'Username or user ID', 'text', true], ['note', 'Note (only admins see this)', 'text']],
     onSubmit: async (b) => { await api('/verify/allow', { method: 'POST', body: b }); toast('Added'); render(); } });
@@ -303,10 +310,38 @@ async function renderVerify() {
       el('button', { class: 'btn', type: 'button', onclick: addAllowed }, 'Allow an account')),
     d.allowed.length ? allowedList : empty('Nobody yet.')];
   return [head('Discord', 'Link each person to their Discord username so nobody else can join under their name. The names are the ones in your public Team section.', searchBox('Search name or username', draw),
-      el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => act(async () => { await api('/verify/settings', { method: 'PUT', body: { requireApproval: !d.requireApproval } }); return 'Saved'; }) }, d.requireApproval ? 'Approval: required (turn off)' : 'Approval: off (turn on)')),
+      el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => act(async () => { await api('/verify/settings', { method: 'PUT', body: { requireApproval: !d.requireApproval } }); return 'Saved'; }) }, d.requireApproval ? 'Approval: required (turn off)' : 'Approval: off (turn on)'),
+      el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => act(async () => { await api('/verify/settings', { method: 'PUT', body: { deptSync: !d.deptSync } }); return 'Saved'; }) }, d.deptSync ? 'Department roles: on (turn off)' : 'Department roles: off (turn on)'),
+      el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => act(async () => { await api('/verify/sync', { method: 'POST' }); await new Promise((r) => setTimeout(r, 5000)); return 'Sync finished'; }) }, 'Sync now')),
     !d.configured ? el('div', { class: 'alert' }, el('b', {}, 'Bot not configured. '), 'Set DISCORD_BOT_TOKEN and DISCORD_GUILD_ID. See DISCORD.md.') : !d.online ? el('div', { class: 'alert' }, el('b', {}, 'Bot is offline. '), 'Check the server log.') : null,
     !d.requireApproval ? el('div', { class: 'alert' }, el('b', {}, 'Approval is off. '), 'Anyone can claim an unlinked name, and names on the site are public.') : null,
-    out, ...allowSection];
+    ...removals, out, ...allowSection];
+}
+
+/* ---------- Moderation: cases and scam protection ---------- */
+async function renderModeration() {
+  const d = await api('/verify/moderation'), a = d.automod;
+  const save = async (body) => { try { await api('/verify/automod', { method: 'PUT', body }); toast('Saved'); render(); } catch (e) { fail(e); } };
+  const domains = (key, title) => el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => openDialog({ title, hint: 'Comma separated, for example example.com', fields: [['list', 'Domains', 'list']], values: { list: a[key] },
+    onSubmit: async (b) => { await api('/verify/automod', { method: 'PUT', body: { [key]: b.list } }); toast('Saved'); render(); } }) }, `${title} (${a[key].length})`);
+  const next = { enforce: 'monitor', monitor: 'off', off: 'enforce' }[a.mode];
+  const list = el('ul', { class: 'items' });
+  const draw = () => {
+    const rows = d.cases.filter((c) => match(filters.q, c.username, c.reason, c.type, '#' + c.n));
+    list.replaceChildren(...(rows.length ? rows.map((c) => el('li', { class: 'item' + (c.voided ? ' is-draft' : '') },
+      el('div', { class: 'main' }, el('div', { class: 'tags' }, badge('#' + c.n), badge(c.type, c.type === 'ban' ? 'bad' : c.type === 'note' ? 'mute' : 'warn'), c.voided ? badge('Voided') : null),
+        el('b', {}, c.username ? '@' + c.username : c.userId), el('small', {}, c.reason), el('small', {}, `${c.modName} · ${fmtAgo(c.createdAt)}`)),
+      el('div', { class: 'btns' }, c.voided ? null : el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: async () => { if (!confirm(`Void case #${c.n}? This does not lift a timeout or ban.`)) return; try { await api(`/verify/cases/${c.n}/void`, { method: 'POST' }); toast('Voided'); render(); } catch (e) { fail(e); } } }, 'Void'))))
+      : [empty(d.cases.length ? 'No matches.' : 'No cases yet.')]));
+  };
+  draw();
+  return [head('Moderation', 'Cases from commands and AutoMod. Keep this private: it is about students.', searchBox('Search cases', draw),
+      el('button', { class: 'btn', type: 'button', onclick: () => save({ mode: next }) }, `AutoMod: ${a.mode} (switch to ${next})`),
+      el('button', { class: 'btn btn--ghost', type: 'button', onclick: () => save({ blockInvites: !a.blockInvites }) }, a.blockInvites ? 'Invites: blocked' : 'Invites: allowed'),
+      domains('allow', 'Trusted domains'), domains('block', 'Blocked domains')),
+    !d.ready ? el('div', { class: 'alert' }, el('b', {}, 'AutoMod has not started. '), 'Run /modsetup in Discord.') : null,
+    d.configured && !d.online ? el('div', { class: 'alert' }, el('b', {}, 'Bot is offline. '), 'Check the server log.') : null,
+    list];
 }
 
 /* ---------- Auth ---------- */

@@ -223,6 +223,8 @@ async function main() {
   admin.get('/me', (req, res) => res.json({ ok: true }));
   admin.use('/hours', hours.admin);
   admin.use('/verify', discord.admin); /* Discord account linking */
+  /* After any successful Team edit, let the bot bring Discord up to date. */
+  admin.use('/team', (req, res, next) => { if (req.method !== 'GET') res.on('finish', () => { if (res.statusCode < 400) discord.teamChanged(); }); next(); });
   admin.use('/rogue', rogue.admin); /* also before the generic /:col routes */ /* must come before the generic /:col routes below */
 
   /* ---------- Admin: dashboard, RSVPs, email tools, backup (declared before the generic /:col routes) ---------- */
